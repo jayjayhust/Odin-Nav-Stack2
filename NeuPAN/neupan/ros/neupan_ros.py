@@ -899,7 +899,12 @@ class neupan_core:
             "output_v": out_v,
             "output_w": out_w,
             "output_vy": self._trace_action_y(output_action),
+            "escape_active": bool(getattr(self._escape, "active", False)),
             "escape_count": trace_info.get("count"),
+            "escape_direction": (
+                int(getattr(self._escape, "direction", 0) or 0)
+                if getattr(self._escape, "active", False) else 0
+            ),
             "rotation_blocked": trace_info.get("rotation_blocked"),
             "bounded_rot": trace_info.get("bounded_rot"),
             "open_rot": trace_info.get("open_rot"),
@@ -950,6 +955,10 @@ class neupan_core:
             "yaw_delta_rad": info.get("rotation_done"),
             "stuck": info.get("stalled"),
             "count": info.get("count"),
+            "escape_direction": (
+                int(getattr(self._escape, "direction", 0) or 0)
+                if self._escape.active else 0
+            ),
             "in_corridor": info.get("in_corridor"),
             "corridor_hold": info.get("corridor_hold"),
             "stair_suppressed": info.get(

@@ -26,7 +26,7 @@
 | 地形槽位（ROS 1） | **已在代码树** —— `terrain_recognizer` 节点与后端工厂、`stair_gait` 与 `ramp_slope` 后端、多实例 `TerrainScene`、`/stair_gait/status` 旧格式重发布 | `multifloor/sim/test_recognizers.js`；Jetson 上的首次 `catkin_make` 仍待完成 | 消费方接入（§3.1.2）、逐实例参数（§3.1.3） |
 | 地形槽位（ROS 2） | **仅设计** | — | §3.1.1 |
 | `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权 | §3.1.4 |
-| 脱困槽位 | **已在代码树** —— `NeuPAN/neupan/escape_policies/` 注册表、`stuck_escape`、`null`、兼容 shim；来自 `/stair_gait/status` 的地形抑制仅 ROS 1 | `test_escape_policy_slot.py`；fixture 驱动的 `test_escape_route_gate.cpp`（首次构建待完成） | 轨迹字段对齐（§3.2.3） |
+| 脱困槽位 | **已在代码树** —— `NeuPAN/neupan/escape_policies/` 注册表、`stuck_escape`、`null`、兼容 shim；逐机器人 `escape_policy.yaml` 已接入 profile；`control_trace` 携带 `escape_active` / `escape_count` / `escape_direction`；来自 `/stair_gait/status` 的地形抑制仅 ROS 1 | `test_escape_policy_slot.py`；fixture 驱动的 `test_escape_route_gate.cpp`（首次构建待完成） | 遗留键清理（§3.2.2）、学习型策略验收（§3.2.1） |
 | SimReady 导入、3DGS 先验、世界模型、LingBot-Navi 适配器 | **仅设计** | 新槽位未配置时，仿真探针的判定必须完全不变 | §3.3–§3.6 |
 
 **验证状态。** 脱困一致性闸门的设计目标是：两边一旦分歧就必须失败——同一份 fixture
@@ -94,11 +94,16 @@
    可以放在本仓库之外。此类策略必须通过与参考实现相同的验收套件
    （`NeuPAN/example/sw01_bench/test_escape_policy_slot.py`），包括 `neupan_ros.py` 直接读取的
    节点属性面。
-2. **逐机器人 `config` 文件。** 该槽位把 `config` 叠加在旧版 `stuck_escape:` 块之上，站点
-   文件只需覆盖自己改动的项。等 profile 用上之后，对应键应从
-   `robots/<robot>/neupan/config.yaml` 迁出。
-3. **轨迹字段对齐。** 任何替代实现都必须继续在 `/neupan/control_trace` 与 `/neupan/replan`
-   上发布操作台读取的字段：`escape_active`、`escape_count`、`escape_direction`。
+2. **逐机器人 `config` 文件。** `robots/<robot>/neupan/escape_policy.yaml` 现承载局部机动
+   参数，由 `local_planner.escape_policy.config` 选择并叠加到旧版 `stuck_escape:` 块之上。
+   该块仍是非 profile 启动的回退，并继续拥有 `route_rotation:`（由 `mission_manager` 与
+   仿真器读取）。在其策略键被删除之前，必须让包括 benchmark 在内的所有启动路径都加载该
+   文件——策略默认值与随包数值不同（`trigger_frames` 15 对 10、`rotate_speed` 0.8 对 0.5、
+   `duration_sec` 1.5 对 2.4）。
+3. **轨迹字段对齐。** 任何替代实现都必须在 `/neupan/control_trace` 上继续发布
+   `escape_active`、`escape_count`、`escape_direction`，并在 `/neupan/escape_trace` 上保留
+   `active`、`count`、`escape_direction`。`/neupan/replan` 是 `mission_manager` 监听的
+   `std_msgs/Empty` 触发，不携带字段；操作台只录制轨迹话题，不解析字段。
 
 ### 3.3 仿真资产 —— 导入 NVIDIA SimReady Central
 

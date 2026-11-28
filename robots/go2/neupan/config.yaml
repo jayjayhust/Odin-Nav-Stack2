@@ -108,6 +108,9 @@ recovery_contract:
   side_min_clearance: 0.57
   retry_sec: 0.2
 
+# Profile launches overlay neupan/escape_policy.yaml on this block; the block
+# stays the non-profile fallback and still owns route_rotation (mission_manager
+# and the mesh simulator read it from here).
 stuck_escape:
   enable: true
   # Stall criterion: progress (arc-length advance along reference path) | displacement

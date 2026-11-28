@@ -149,7 +149,7 @@ Estimates local corridor half-width from scan slices and dynamically clamps `d_m
 
 ### 3.4 Escape-Policy Slot & Terrain Gate
 
-Entries in `robots/<robot>/robot.yaml`. Both are optional; leaving them out keeps the behaviour described in §3.3. Tuning guidance and the full backend contract are in [02 · Parameter Tuning § 7–8](usage/02_parameter_tuning.md).
+Entries in `robots/<robot>/robot.yaml`. Both are optional; leaving them out keeps the behaviour described in §3.3. Shipped profiles set `config: neupan/escape_policy.yaml`, which mirrors the `stuck_escape:` block for profile launches; the block remains the direct-launch fallback and still owns `route_rotation:`. Tuning guidance and the full backend contract are in [02 · Parameter Tuning § 7–8](usage/02_parameter_tuning.md).
 
 | Parameter | Default | Purpose | Priority |
 |---|---|---|---|

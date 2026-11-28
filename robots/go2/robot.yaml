@@ -98,6 +98,7 @@ local_planner:
   # stuck_escape (default) | null | <custom> | <dotted.module>
   escape_policy:
     backend: stuck_escape
+    config: neupan/escape_policy.yaml
 
 # Terrain-semantics slot. The geometric staircase detector is the reference
 # backend; /stair_gait/status JSON stays published for NeuPAN's escape terrain

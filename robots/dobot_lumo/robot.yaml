@@ -133,3 +133,4 @@ local_planner:
   # stuck_escape (default) | null | <custom> | <dotted.module>
   escape_policy:
     backend: stuck_escape
+    config: neupan/escape_policy.yaml

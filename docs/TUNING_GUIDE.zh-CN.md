@@ -143,7 +143,7 @@ ONS2 导航栈的实用参数词典与症状导向排障指南（涉及 `map_pla
 
 ### 3.4 脱困策略槽与地形门控
 
-写在 `robots/<robot>/robot.yaml` 里。两项都可选，不写就等价于 §3.3 描述的行为。调参思路与后端契约见 [02 · 参数调优 § 7–8](usage/02_parameter_tuning.zh-CN.md)。
+写在 `robots/<robot>/robot.yaml` 里。两项都可选，不写就等价于 §3.3 描述的行为。随包 profile 设置 `config: neupan/escape_policy.yaml`，profile 启动时用它镜像 `stuck_escape:` 块；该块仍是非 profile 启动的回退，并继续拥有 `route_rotation:`。调参思路与后端契约见 [02 · 参数调优 § 7–8](usage/02_parameter_tuning.zh-CN.md)。
 
 | 参数 | 默认 | 作用 | 优先级 |
 |---|---|---|---|

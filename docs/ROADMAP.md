@@ -27,7 +27,7 @@ Terms used below:
 | Terrain slot, ROS 1 | **In tree** — `terrain_recognizer` node and backend factory, `stair_gait` and `ramp_slope` backends, multi-instance `TerrainScene`, legacy `/stair_gait/status` republish | `multifloor/sim/test_recognizers.js`; first `catkin_make` on the Jetson still open | consumer wiring (§3.1.2), per-instance params (§3.1.3) |
 | Terrain slot, ROS 2 | **Design only** | — | §3.1.1 |
 | `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false` | §3.1.4 |
-| Escape slot | **In tree** — `NeuPAN/neupan/escape_policies/` registry, `stuck_escape`, `null`, compatibility shim; terrain suppression from `/stair_gait/status` is ROS 1 only | `test_escape_policy_slot.py`; fixture-driven `test_escape_route_gate.cpp` (first build pending) | trace parity (§3.2.3) |
+| Escape slot | **In tree** — `NeuPAN/neupan/escape_policies/` registry, `stuck_escape`, `null`, compatibility shim; per-robot `escape_policy.yaml` wired through the profile; `control_trace` carries `escape_active` / `escape_count` / `escape_direction`; terrain suppression from `/stair_gait/status` is ROS 1 only | `test_escape_policy_slot.py`; fixture-driven `test_escape_route_gate.cpp` (first build pending) | legacy key retirement (§3.2.2), learned-policy acceptance (§3.2.1) |
 | SimReady import, 3DGS prior, world model, LingBot-Navi adapters | **Design only** | sim probes must return identical verdicts when the new slots are unconfigured | §3.3–§3.6 |
 
 **Validation status.** The escape parity gate is designed to fail on divergence: one fixture,
@@ -103,12 +103,18 @@ documents, and gait actuation stays off by default.
    `create_policy(cfg)`, so a policy can live outside this repo. Such a policy must pass the same
    acceptance suite as the reference one (`NeuPAN/example/sw01_bench/test_escape_policy_slot.py`),
    including the node attribute surface that `neupan_ros.py` reads directly.
-2. **Per-robot `config` files.** The slot layered `config` over the legacy `stuck_escape:` block
-   so a site file only overrides what it changes. Once profiles use it, the corresponding keys
-   should migrate out of `robots/<robot>/neupan/config.yaml`.
-3. **Trace parity.** Any replacement must keep emitting the `/neupan/control_trace` and
-   `/neupan/replan` fields the operator console reads: `escape_active`, `escape_count`,
-   `escape_direction`.
+2. **Per-robot `config` files.** `robots/<robot>/neupan/escape_policy.yaml` now carries the
+   local-maneuver parameters, selected by `local_planner.escape_policy.config` and overlaid on
+   the legacy `stuck_escape:` block. The block stays the non-profile fallback and still owns
+   `route_rotation:` for `mission_manager` and the simulator. Its policy keys cannot be removed
+   until every launch path — including the benchmark — loads the file, because the policy
+   defaults differ from the shipped values (`trigger_frames` 15 vs 10, `rotate_speed` 0.8 vs
+   0.5, `duration_sec` 1.5 vs 2.4).
+3. **Trace parity.** Any replacement must keep publishing `escape_active`, `escape_count` and
+   `escape_direction` on `/neupan/control_trace`, and keep `active`, `count` and
+   `escape_direction` on `/neupan/escape_trace`. `/neupan/replan` is a `std_msgs/Empty` trigger
+   that `mission_manager` listens to, so it carries no fields; the operator console records the
+   trace topics rather than parsing them.
 
 ### 3.3 Simulation assets — import NVIDIA SimReady Central
 
