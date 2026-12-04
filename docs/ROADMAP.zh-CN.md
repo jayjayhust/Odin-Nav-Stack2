@@ -8,7 +8,8 @@
 
 两处槽位都是**按需开启**：`robot.yaml` 中不提及它们时，脱困策略仍是 `stuck_escape`，也不会
 启动任何地形节点。§1–§2 描述当前代码树里已有的内容，§3 按范围递增列出后续里程碑，§4 固定
-不得回退的兼容性规则。
+不得回退的兼容性规则。§3.0 是这一"范围递增"顺序的例外：钢镚 L2-W Ultra 本体支持作为最高
+优先级排在所有既有里程碑之前。
 
 ---
 
@@ -23,6 +24,7 @@
 
 | 范围 | 状态 | 验证门槛 / 依据 | 下一步 |
 |---|---|---|---|
+| 钢镚 L2-W Ultra 本体支持（ROS 1 / ROS 2） | **仅设计** —— 已从厂商文档确认 SDK 接口面，尚无适配代码 | — | §3.0 |
 | 地形槽位（ROS 1） | **已在代码树** —— `terrain_recognizer` 节点与后端工厂、`stair_gait` 与 `ramp_slope` 后端、多实例 `TerrainScene`、`/stair_gait/status` 旧格式重发布 | `multifloor/sim/test_recognizers.js`；Jetson 上的首次 `catkin_make` 仍待完成 | 消费方接入（§3.1.2）、逐实例参数（§3.1.3） |
 | 地形槽位（ROS 2） | **仅设计** | — | §3.1.1 |
 | `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权 | §3.1.4 |
@@ -67,6 +69,55 @@
 ---
 
 ## 3. 后续里程碑
+
+### 3.0 四足机器人本体支持 · 钢镚 L2-W Ultra / 智身科技
+
+最高优先级。来源：[L2 开发文档](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
+（共 20 页，2026-12-04 读取）。文档确认存在：C++17 SDK（`robot_sdk::SDKClient`、
+`include/robot_sdk/*.hpp`、`lib/x86_64` 与 `lib/aarch64`），构建环境 Ubuntu 22.04、GCC 11.4、
+CMake ≥3.8、Boost 1.74；默认传输 UDP 8082，WebSocket 8081；设备类型 `L2`、`L2F`、
+`L2_ULTRA`；拉取式控制（`TakeControl` / `ReleaseControl`）、`SoftEmergencyStop`、姿态接口、
+`Move` / `MoveVelocity` / `PosMove`、数据回调、回充/离桩任务，以及相机 Topic 名称。文档
+**没有**记录：ROS 1/ROS 2、Zenoh 或 DDS 接口面，ROS 驱动，URDF 或仿真资产，SDK 许可与获取
+条款。因此 ROS 适配器需要我们自己写，以下任何条目都不得假设机器人已经在跑 ROS。
+
+1. **SDK 接入与自建桥接。** 用一个节点包住 `SDKClient`，对外提供 ROS 1 与 ROS 2 两个前端，
+   通过与 Go2、Dobot 桥接相同的逐机器人 profile 路径选择。桥接负责控制权生命周期（首条
+   命令前 `TakeControl`，退出时 `ReleaseControl`，`OnControlLost` → 速度置零）、命令看门狗，
+   并把所有同步 SDK 调用放到工作线程：文档明确禁止在回调里阻塞 SDK I/O 线程，因此
+   `Connect(..., true)`、`Disconnect(true)` 与 `timeout_ms > 0` 的调用绝不能出现在回调中。
+   运动以 `FaultDatas`（`FatalError` / `Error` → 停车并置零）和
+   `RobotState::software_emergency_status` 为门控；固件与 SDK 的版本兼容是接入检查项，不是
+   默认成立的前提。
+2. **状态、里程计与 TF。** `OnMcData`（`SetMcConfig(true)` 后约 50 Hz）带回 w-x-y-z 四元数、
+   世界系与机体系速度、世界系位置和纳秒时间戳。由它发布 `nav_msgs/Odometry` 与
+   `odom → base_link` 变换，但厂商世界系只能当作航位推算：文档没有定义地图锚点，也没有
+   covariance，因此它不得覆盖 Odin1 MindSLAM 拥有的 `map` 系位姿。`RobotState` 中的电池、
+   运动状态、关节温度与控制来源镜像给操作台；在真机测出 `map → odom` 修正之前，里程计必须
+   标注为未锚定。
+3. **运动控制接口。** 把机体系 `/cmd_vel` 映射到 `MoveVelocity(x, y, yaw)`；`Move` 的
+   `[-1, 1]` 归一化接口只用于遥控，其实际速度受当前 `SetSpeed` 档位限制。姿态是前置条件：
+   `StandUp` 后确认 `MOTION_STATUS_WALK` 再行驶，`BalanceStandUp` 后确认
+   `MOTION_STATUS_BALANCE_STAND` 再调用 `Turn`、`ControlHead` 或 `HighLowStance`。
+   `Stair`、`Crawl`、`CrawlWalk`、`PosControl`、`Locked` 受支持；`Climb`、`Slim`、`SkWalk`、
+   `Sand` 返回 `UnsupportedDeviceOperation`，`Gait` 文档写明仅轮足设备类型可用，因此它们都
+   不得出现在随包 profile 中。每条停车路径都必须显式发送零速度——即使应用循环同时停止，
+   文档也要求这样做。
+4. **传感器数据。** Ultra 的相机表列出 `/front_stereo_camera/left/nv12`、
+   `/front_stereo_camera/left/rgb`、`/front_stereo_camera/nv12`、
+   `/front_stereo_camera/left/compressed`、`/front_stereo_camera/compressed`、
+   `/surround_camera/{front,rear,left,right}/compressed` 与
+   `/surround_camera/stitched/nv12`，但没有说明这些 Topic 由什么传输层暴露；接入时要先确认
+   是经 SDK 拉取，还是来自机器人内部图。时间戳与外参固定之后，前双目才能喂给
+   `terrain_recognizer`，环视图像才能喂给局部代价/脱困层。其余数据用 `SetImuConfig`
+   （0–100 Hz）、`SetLuxConfig`、`SetMcConfig`、`SetSpeedReportConfig`（1–50 Hz）与
+   `SetJointStateConfig` 选择；关节数组必须按 `names` 匹配，不能假设固定索引。规格表列出
+   Ultra 带三维 LiDAR 与 GPS/RTK，但文档没有给出它们的数据接口。
+5. **仿真与测试验证。** 文档没有 URDF、网格或仿真包，因此 mesh 仿真首先需要 Ultra 的运动学
+   模型和来自整机标定的传感器外参——在此之前任何仿真结果都不作数。验收门槛按顺序：未选择
+   L2 profile 时既有探针判定完全不变；真机上站立/行走与速度跟踪、显式停车；`Odometry`/TF
+   对 MindSLAM 的漂移；相机流与时间戳；楼梯姿态进入与退出；软件急停；控制权丢失交接。
+   失败要记录在门槛上，不能靠改 fixture 掩盖。
 
 ### 3.1 地形识别器
 
@@ -241,3 +292,5 @@ grounding 与图像定位，与视觉语言骨干和用于坐标导航的轨迹�
   与前方走廊重叠的实例可以投票。否则侧向区域就能在机器人正走向楼梯时抑制脱困。
 - **同一套测试。** 新脱困策略只有通过参考套件才被接受；新地形后端只有在其输入缺失时退化为
   `valid=false` 而不是给出猜测，才被接受。
+- **新本体，不改默认。** L2 桥接只由新的机器人 profile 按需选择；所有既有 profile、launch
+  文件与探针保持当前行为，任何默认启动都不得依赖厂商 SDK。

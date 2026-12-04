@@ -10,6 +10,8 @@ This page tracks the two extension points added on top of the four pluggable slo
 Both slots are **opt-in**: a `robot.yaml` that never mentions them keeps `stuck_escape` as the
 escape policy and launches no terrain node. §1–§2 describe what is in the tree today, §3 lists
 next milestones in increasing scope, and §4 fixes the compatibility rules that must not regress.
+§3.0 is the exception to that scope ordering: 钢镚 L2-W Ultra body support is placed first as the
+highest-priority track.
 
 ---
 
@@ -24,6 +26,7 @@ Terms used below:
 
 | Area | State | Gate / evidence | Next step |
 |---|---|---|---|
+| 钢镚 L2-W Ultra platform support, ROS 1 / ROS 2 | **Design only** — SDK surface confirmed from vendor docs; no adapter code | — | §3.0 |
 | Terrain slot, ROS 1 | **In tree** — `terrain_recognizer` node and backend factory, `stair_gait` and `ramp_slope` backends, multi-instance `TerrainScene`, legacy `/stair_gait/status` republish | `multifloor/sim/test_recognizers.js`; first `catkin_make` on the Jetson still open | consumer wiring (§3.1.2), per-instance params (§3.1.3) |
 | Terrain slot, ROS 2 | **Design only** | — | §3.1.1 |
 | `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false` | §3.1.4 |
@@ -70,6 +73,62 @@ documents, and gait actuation stays off by default.
 ---
 
 ## 3. Next milestones
+
+### 3.0 Quadruped body support — 钢镚 L2-W Ultra (智身科技 / Genisom AI)
+
+Highest-priority track. Source: [L2 developer docs](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
+(20 pages, read 2026-12-04). What the docs confirm: a C++17 SDK (`robot_sdk::SDKClient`,
+`include/robot_sdk/*.hpp`, `lib/x86_64` and `lib/aarch64`) built with Ubuntu 22.04, GCC 11.4,
+CMake ≥3.8 and Boost 1.74; default transport UDP 8082, WebSocket 8081; device types `L2`, `L2F`
+and `L2_ULTRA`; pull-style control (`TakeControl` / `ReleaseControl`), `SoftEmergencyStop`,
+postures, `Move` / `MoveVelocity` / `PosMove`, data callbacks, recharge/undock tasks, and camera
+topic names. What the docs do **not** document: a ROS 1/ROS 2, Zenoh or DDS surface, a ROS
+driver, a URDF or simulation assets, or SDK licence/access terms. The ROS adapter is therefore
+ours to write, and no item below may assume the robot already runs ROS.
+
+1. **SDK bring-up and a bridge of our own.** Wrap `SDKClient` in one node with ROS 1 and ROS 2
+   front ends, selected through the same per-robot profile path as the Go2 and Dobot bridges. The
+   bridge owns the control lifecycle (`TakeControl` before the first command, `ReleaseControl` on
+   shutdown, `OnControlLost` → zero velocity), a command watchdog, and a worker thread for every
+   synchronous SDK call: the doc forbids blocking the SDK I/O thread from a callback, so
+   `Connect(..., true)`, `Disconnect(true)` and `timeout_ms > 0` calls must never run inside one.
+   Motion is gated on `FaultDatas` (`FatalError` / `Error` → stop and zero velocity) and on
+   `RobotState::software_emergency_status`; firmware/SDK version compatibility is a bring-up
+   check, not an assumption.
+2. **State, odometry and TF.** `OnMcData` (50 Hz after `SetMcConfig(true)`) carries a w-x-y-z
+   quaternion, world and body velocities, world position and a nanosecond stamp. Publish
+   `nav_msgs/Odometry` and the `odom → base_link` transform from it, but keep the vendor world
+   frame as dead reckoning: the doc defines no map anchor and no covariance, so it must not
+   overwrite the `map`-frame pose owned by Odin1 MindSLAM. Mirror battery, motion status, joint
+   temperatures and control source from `RobotState`; label odometry unanchored until a
+   `map → odom` correction is measured on the robot.
+3. **Motion control surface.** Map body-frame `/cmd_vel` to `MoveVelocity(x, y, yaw)`; keep
+   `Move`'s normalised `[-1, 1]` interface for teleop only, since its speed is capped by the
+   current `SetSpeed` level. Postures are prerequisites: `StandUp` and confirm
+   `MOTION_STATUS_WALK` before driving, `BalanceStandUp` and confirm
+   `MOTION_STATUS_BALANCE_STAND` before `Turn`, `ControlHead` or `HighLowStance`. `Stair`,
+   `Crawl`, `CrawlWalk`, `PosControl` and `Locked` are supported; `Climb`, `Slim`, `SkWalk` and
+   `Sand` return `UnsupportedDeviceOperation`, and `Gait` is documented for wheeled device types
+   only, so none of them may appear in a shipped profile. Every stop path sends an explicit zero
+   velocity — the doc requires it even when the application loop also stops.
+4. **Sensor data.** The Ultra camera table lists `/front_stereo_camera/left/nv12`,
+   `/front_stereo_camera/left/rgb`, `/front_stereo_camera/nv12`,
+   `/front_stereo_camera/left/compressed`, `/front_stereo_camera/compressed`,
+   `/surround_camera/{front,rear,left,right}/compressed` and `/surround_camera/stitched/nv12`,
+   but not the transport that exposes them; confirm during bring-up whether they are pulled
+   through the SDK or come from an on-robot graph. Feed the front stereo to `terrain_recognizer`
+   and the surround views to the local cost/escape layers only after stamps and extrinsics are
+   fixed. `SetImuConfig` (0–100 Hz), `SetLuxConfig`, `SetMcConfig`, `SetSpeedReportConfig`
+   (1–50 Hz) and `SetJointStateConfig` select the rest; joint arrays must be matched by `names`,
+   not by a fixed index. The spec lists 3D LiDAR and GPS/RTK on the Ultra, but their data
+   interfaces are not documented.
+5. **Simulation and test validation.** No URDF, mesh or simulation package is documented, so the
+   mesh simulator first needs an Ultra kinematic profile and sensor extrinsics from the device
+   calibration — until then no sim result counts. Acceptance gate, in order: existing probes
+   return identical verdicts when no L2 profile is selected; on the robot, stand/walk and
+   velocity tracking with explicit stop; `Odometry`/TF drift against MindSLAM; camera streaming
+   with correct stamps; stair posture entry and exit; software e-stop; control-loss handover.
+   Failures are recorded against the gate, not papered over with a changed fixture.
 
 ### 3.1 Terrain recognizer
 
@@ -290,3 +349,6 @@ inputs and ONS2's deterministic gates.
 - **Same tests.** A new escape policy is accepted only if it passes the reference suite; a new
   terrain backend is accepted only if it degrades to `valid=false` on missing input instead of
   emitting a guess.
+- **New body, no new default.** The L2 bridge is opt-in through a new robot profile; every
+  existing profile, launch file and probe keeps its current behaviour, and no default launch may
+  require the vendor SDK.
