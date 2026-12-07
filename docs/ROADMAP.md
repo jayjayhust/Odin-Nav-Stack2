@@ -29,7 +29,7 @@ Terms used below:
 | 钢镚 L2-W Ultra platform support, ROS 1 / ROS 2 | **Design only** — SDK surface confirmed from vendor docs; no adapter code | — | §3.0 |
 | Terrain slot, ROS 1 | **In tree** — `terrain_recognizer` node and backend factory, `stair_gait` and `ramp_slope` backends, multi-instance `TerrainScene`, legacy `/stair_gait/status` republish | `multifloor/sim/test_recognizers.js`; first `catkin_make` on the Jetson still open | consumer wiring (§3.1.2), per-instance params (§3.1.3) |
 | Terrain slot, ROS 2 | **Design only** | — | §3.1.1 |
-| `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false` | §3.1.4 |
+| `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false`; runtime = ONNX Runtime C++ | §3.1.4 — model artifact, ONNX parity, Jetson benchmark |
 | Escape slot | **In tree** — `NeuPAN/neupan/escape_policies/` registry, `stuck_escape`, `null`, compatibility shim; per-robot `escape_policy.yaml` wired through the profile; `control_trace` carries `escape_active` / `escape_count` / `escape_direction`; terrain suppression from `/stair_gait/status` is ROS 1 only | `test_escape_policy_slot.py`; fixture-driven `test_escape_route_gate.cpp` (first build pending) | legacy key retirement (§3.2.2), learned-policy acceptance (§3.2.1) |
 | SimReady import, 3DGS prior, world model, LingBot-Navi adapters | **Design only** | sim probes must return identical verdicts when the new slots are unconfigured | §3.3–§3.6 |
 
@@ -151,6 +151,30 @@ ours to write, and no item below may assume the robot already runs ROS.
    unavailable, exactly like the stub does today. For several regions, run **one** forward pass and
    emit per-ROI crops rather than one pass per instance — instances multiply CPU, and the
    compute-board budget in the platform SPEC does not survive N inferences.
+
+   **Runtime decision (2026-12-07).** Use **ONNX Runtime C++** with ONNX as the model artifact
+   contract. The CPU execution provider is the x86 parity/test path; on the Jetson use the CUDA or
+   TensorRT execution provider only when `GetAvailableProviders()` confirms it, with CPU fallback.
+   Torch C++ is a fallback only if ONNX export cannot represent the model without custom
+   operators; OpenCV DNN is rejected for the ViT because its operator coverage and Jetson backend
+   support are the weakest of the three. Keep ONNX Runtime optional
+   (`find_package(onnxruntime QUIET)` plus a compile guard): a host without it still builds the
+   node, and `dino_v3` keeps the stub's `valid=false` behaviour. The camera subscription itself
+   still needs `cv_bridge` / `image_transport`; that is independent of the runtime choice.
+
+   **Implementation gates (all three before a real model lands).** (1) *Model artifact*: an exported
+   DINOv3 ONNX with a recorded checksum, opset, input shape and output vocabulary; `model_path`
+   must point at it, and a missing or unreadable file stays `valid=false`. (2) *Export parity*:
+   export `[N,3,518,518]` (N = ROI batch), run it through ONNX Runtime CPU on the development
+   host, and match the Python reference logits/embeddings within a stated tolerance. Preprocessing
+   must be identical, and multiple ROIs go through one batched `Run()`, never one inference per
+   instance. (3) *Jetson benchmark*: pin the ONNX Runtime build to JetPack's CUDA / cuDNN /
+   TensorRT, verify the execution providers, and measure p50/p95 latency, memory and thermals at
+   the target rate. FP16 is the first target; INT8 only after a calibrated accuracy check. If the
+   budget is missed, lower this backend's rate, distil to a smaller input/model, or move inference
+   to the edge host behind a hard timeout — never publish a guess. `observe()` keeps a
+   latest-frame worker; a late or failed inference returns the cached verdict with `valid=false`.
+
 5. **Learned-backend guardrails.** A learned backend must keep the same `type` vocabulary, always
    publish `geometry` (the region it judged), and must never publish `stair_up` / `stair_down`
    with `confidence` below the configured threshold — the escape slot suppresses itself on those

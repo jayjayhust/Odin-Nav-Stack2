@@ -27,7 +27,7 @@
 | 钢镚 L2-W Ultra 本体支持（ROS 1 / ROS 2） | **仅设计** —— 已从厂商文档确认 SDK 接口面，尚无适配代码 | — | §3.0 |
 | 地形槽位（ROS 1） | **已在代码树** —— `terrain_recognizer` 节点与后端工厂、`stair_gait` 与 `ramp_slope` 后端、多实例 `TerrainScene`、`/stair_gait/status` 旧格式重发布 | `multifloor/sim/test_recognizers.js`；Jetson 上的首次 `catkin_make` 仍待完成 | 消费方接入（§3.1.2）、逐实例参数（§3.1.3） |
 | 地形槽位（ROS 2） | **仅设计** | — | §3.1.1 |
-| `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权 | §3.1.4 |
+| `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权；运行时 = ONNX Runtime C++ | §3.1.4 —— 模型文件、ONNX parity、Jetson 基准 |
 | 脱困槽位 | **已在代码树** —— `NeuPAN/neupan/escape_policies/` 注册表、`stuck_escape`、`null`、兼容 shim；逐机器人 `escape_policy.yaml` 已接入 profile；`control_trace` 携带 `escape_active` / `escape_count` / `escape_direction`；来自 `/stair_gait/status` 的地形抑制仅 ROS 1 | `test_escape_policy_slot.py`；fixture 驱动的 `test_escape_route_gate.cpp`（首次构建待完成） | 遗留键清理（§3.2.2）、学习型策略验收（§3.2.1） |
 | SimReady 导入、3DGS 先验、世界模型、LingBot-Navi 适配器 | **仅设计** | 新槽位未配置时，仿真探针的判定必须完全不变 | §3.3–§3.6 |
 
@@ -135,6 +135,25 @@ CMake ≥3.8、Boost 1.74；默认传输 UDP 8082，WebSocket 8081；设备类�
    `valid=false` 而不是猜测，与今天的桩完全一致。多区域场景要跑**一次**前向、按 ROI 输出多个
    裁剪结果，而不是每实例一次前向——实例数会成倍放大 CPU，平台 SPEC 里的算力板预算扛不住
    N 次推理。
+
+   **运行时决定（2026-12-07）。** 选 **ONNX Runtime C++**，以 ONNX 作为模型交付契约。CPU
+   Execution Provider 是 x86 上的 parity/测试路径；Jetson 上只有 `GetAvailableProviders()`
+   确认后才使用 CUDA 或 TensorRT Execution Provider，并保留 CPU 回退。Torch C++ 仅在 ONNX
+   导出无法在不引入自定义算子的情况下表达模型时作为 fallback；OpenCV DNN 因 ViT 算子覆盖与
+   Jetson 后端支持在三者中最弱而不采用。ONNX Runtime 保持可选
+   （`find_package(onnxruntime QUIET)` 加编译宏）：没有它的机器仍能构建节点，`dino_v3`
+   维持桩的 `valid=false` 行为。相机订阅本身仍需 `cv_bridge` / `image_transport`，这与运行时
+   选择无关。
+
+   **实现门槛（三项全部通过才接真模型）。**（1）*模型文件*：导出的 DINOv3 ONNX，记录校验和、
+   opset、输入形状与输出词汇；`model_path` 必须指向它，缺失或不可读时保持 `valid=false`。
+   （2）*导出 parity*：导出 `[N,3,518,518]`（N 为 ROI 批大小），在开发机上用 ONNX Runtime
+   CPU 运行，并与 Python 参考的 logits/embeddings 在明确容差内一致。预处理必须完全一致；
+   多 ROI 走一次 batched `Run()`，绝不每实例一次推理。（3）*Jetson 基准*：ONNX Runtime 构建
+   必须对齐 JetPack 的 CUDA / cuDNN / TensorRT，确认 Execution Provider 实际可用，并在目标
+   频率下测 p50/p95 延迟、内存与温升。先测 FP16；INT8 仅在完成标定与精度门槛后使用。若预算
+   不达标，降低该后端频率、蒸馏到更小输入/模型，或把推理移到边缘主机并带硬超时——绝不猜测。
+   `observe()` 保持 latest-frame worker；迟到或失败的推理返回缓存结论并置 `valid=false`。
 5. **学习型后端护栏。** 学习型后端必须沿用同一套 `type` 词汇，始终发布 `geometry`（它所判定
    的区域），并且当 `confidence` 低于配置阈值时绝不发布 `stair_up` / `stair_down`——脱困槽位
    会在这些结论上自我抑制，一次误报就会把机器人困在楼梯脚下。
