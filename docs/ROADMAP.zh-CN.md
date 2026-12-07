@@ -8,8 +8,8 @@
 
 两处槽位都是**按需开启**：`robot.yaml` 中不提及它们时，脱困策略仍是 `stuck_escape`，也不会
 启动任何地形节点。§1–§2 描述当前代码树里已有的内容，§3 按范围递增列出后续里程碑，§4 固定
-不得回退的兼容性规则。§3.0 是这一"范围递增"顺序的例外：钢镚 L2-W Ultra 本体支持作为最高
-优先级排在所有既有里程碑之前。
+不得回退的兼容性规则。§3.0 是这一"范围递增"顺序的例外：钢镚 L2-W 本体支持作为最高
+优先级排在所有既有里程碑之前（基础款，非 Ultra，以降低整机成本）。
 
 ---
 
@@ -24,7 +24,7 @@
 
 | 范围 | 状态 | 验证门槛 / 依据 | 下一步 |
 |---|---|---|---|
-| 钢镚 L2-W Ultra 本体支持（ROS 1 / ROS 2） | **仅设计** —— 已从厂商文档确认 SDK 接口面，尚无适配代码 | — | §3.0 |
+| 钢镚 L2-W 本体支持（ROS 1 / ROS 2） | **仅设计** —— 已从厂商文档确认 SDK 接口面，尚无适配代码；目标为基础款 L2-W 而非 Ultra，传感器配置与 DeviceType 仍待确认 | — | §3.0 |
 | 地形槽位（ROS 1） | **已在代码树** —— `terrain_recognizer` 节点与后端工厂、`stair_gait` 与 `ramp_slope` 后端、多实例 `TerrainScene`、`/stair_gait/status` 旧格式重发布 | `multifloor/sim/test_recognizers.js`；Jetson 上的首次 `catkin_make` 仍待完成 | 消费方接入（§3.1.2）、逐实例参数（§3.1.3） |
 | 地形槽位（ROS 2） | **仅设计** | — | §3.1.1 |
 | `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权；运行时 = ONNX Runtime C++ | §3.1.4 —— 模型文件、ONNX parity、Jetson 基准 |
@@ -70,16 +70,18 @@
 
 ## 3. 后续里程碑
 
-### 3.0 四足机器人本体支持 · 钢镚 L2-W Ultra / 智身科技
+### 3.0 四足机器人本体支持 · 钢镚 L2-W / 智身科技
 
-最高优先级。来源：[L2 开发文档](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
+最高优先级。目标为基础款 **L2-W**，不是 **Ultra**，以降低整机成本。来源：[L2 开发文档](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
 （共 20 页，2026-12-04 读取）。文档确认存在：C++17 SDK（`robot_sdk::SDKClient`、
 `include/robot_sdk/*.hpp`、`lib/x86_64` 与 `lib/aarch64`），构建环境 Ubuntu 22.04、GCC 11.4、
 CMake ≥3.8、Boost 1.74；默认传输 UDP 8082，WebSocket 8081；设备类型 `L2`、`L2F`、
 `L2_ULTRA`；拉取式控制（`TakeControl` / `ReleaseControl`）、`SoftEmergencyStop`、姿态接口、
-`Move` / `MoveVelocity` / `PosMove`、数据回调、回充/离桩任务，以及相机 Topic 名称。文档
-**没有**记录：ROS 1/ROS 2、Zenoh 或 DDS 接口面，ROS 驱动，URDF 或仿真资产，SDK 许可与获取
-条款。因此 ROS 适配器需要我们自己写，以下任何条目都不得假设机器人已经在跑 ROS。
+`Move` / `MoveVelocity` / `PosMove`、数据回调、回充/离桩任务，以及相机 Topic 名称（Ultra
+页面）。这些设备类型共用同一套 SDK 接口面，但不得把 Ultra 的传感器配置套到基础款 L2-W 上；
+交付机到位时要确认实际枚举出的 `DeviceType` 与传感器配置。文档**没有**记录：ROS 1/ROS 2、
+Zenoh 或 DDS 接口面，ROS 驱动，URDF 或仿真资产，SDK 许可与获取条款。因此 ROS 适配器需要
+我们自己写，以下任何条目都不得假设机器人已经在跑 ROS。
 
 1. **SDK 接入与自建桥接。** 用一个节点包住 `SDKClient`，对外提供 ROS 1 与 ROS 2 两个前端，
    通过与 Go2、Dobot 桥接相同的逐机器人 profile 路径选择。桥接负责控制权生命周期（首条
@@ -103,19 +105,20 @@ CMake ≥3.8、Boost 1.74；默认传输 UDP 8082，WebSocket 8081；设备类�
    `Sand` 返回 `UnsupportedDeviceOperation`，`Gait` 文档写明仅轮足设备类型可用，因此它们都
    不得出现在随包 profile 中。每条停车路径都必须显式发送零速度——即使应用循环同时停止，
    文档也要求这样做。
-4. **传感器数据。** Ultra 的相机表列出 `/front_stereo_camera/left/nv12`、
-   `/front_stereo_camera/left/rgb`、`/front_stereo_camera/nv12`、
-   `/front_stereo_camera/left/compressed`、`/front_stereo_camera/compressed`、
-   `/surround_camera/{front,rear,left,right}/compressed` 与
-   `/surround_camera/stitched/nv12`，但没有说明这些 Topic 由什么传输层暴露；接入时要先确认
-   是经 SDK 拉取，还是来自机器人内部图。时间戳与外参固定之后，前双目才能喂给
-   `terrain_recognizer`，环视图像才能喂给局部代价/脱困层。其余数据用 `SetImuConfig`
-   （0–100 Hz）、`SetLuxConfig`、`SetMcConfig`、`SetSpeedReportConfig`（1–50 Hz）与
+4. **传感器数据。** 写桥接之前先确认基础款 L2-W 的实际传感器配置；厂商当前记录的相机表属于
+   Ultra 变体，列出 `/front_stereo_camera/left/nv12`、`/front_stereo_camera/left/rgb`、
+   `/front_stereo_camera/nv12`、`/front_stereo_camera/left/compressed`、
+   `/front_stereo_camera/compressed`、`/surround_camera/{front,rear,left,right}/compressed` 与
+   `/surround_camera/stitched/nv12`，但没有说明这些 Topic 由什么传输层暴露。不要假设基础款
+   全部具备；接入时确认交付机实际提供的流是经 SDK 拉取，还是来自机器人内部图。前视相机用于
+   `terrain_recognizer`；Ultra 的双目与环视不作假设。若基础款 L2-W 没有合适的前视相机，
+   `dino_v3` 保持未配置，不得虚构输入源。其余数据用 `SetImuConfig`（0–100 Hz）、
+   `SetLuxConfig`、`SetMcConfig`、`SetSpeedReportConfig`（1–50 Hz）与
    `SetJointStateConfig` 选择；关节数组必须按 `names` 匹配，不能假设固定索引。规格表列出
-   Ultra 带三维 LiDAR 与 GPS/RTK，但文档没有给出它们的数据接口。
-5. **仿真与测试验证。** 文档没有 URDF、网格或仿真包，因此 mesh 仿真首先需要 Ultra 的运动学
-   模型和来自整机标定的传感器外参——在此之前任何仿真结果都不作数。验收门槛按顺序：未选择
-   L2 profile 时既有探针判定完全不变；真机上站立/行走与速度跟踪、显式停车；`Odometry`/TF
+   Ultra 带三维 LiDAR 与 GPS/RTK，但文档没有给出它们的数据接口，基础款也不假设具备。
+5. **仿真与测试验证。** 文档没有 URDF、网格或仿真包，因此 mesh 仿真首先需要 L2-W 的运动学
+   模型和来自交付机标定的传感器外参——在此之前任何仿真结果都不作数。验收门槛按顺序：未选择
+   L2-W profile 时既有探针判定完全不变；真机上站立/行走与速度跟踪、显式停车；`Odometry`/TF
    对 MindSLAM 的漂移；相机流与时间戳；楼梯姿态进入与退出；软件急停；控制权丢失交接。
    失败要记录在门槛上，不能靠改 fixture 掩盖。
 
