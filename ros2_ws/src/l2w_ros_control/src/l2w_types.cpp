@@ -20,7 +20,7 @@
 namespace l2w_ros_control
 {
 
-bool isUnsupportedMotionMode(MotionMode mode)
+bool isUnsupportedMotionMode(MotionMode mode, DeviceType type)
 {
   switch (mode)
   {
@@ -28,16 +28,20 @@ bool isUnsupportedMotionMode(MotionMode mode)
     case MotionMode::Slim:
     case MotionMode::SkWalk:
     case MotionMode::Sand:
-    case MotionMode::Gait:  // documented for wheeled device types only
       return true;
+    case MotionMode::Gait:
+      // Documented for wheeled L2-W / L2-W Ultra only. Before handshake the
+      // device type is UNKNOWN, so do not claim the capability.
+      return type != DeviceType::L2 && type != DeviceType::L2Ultra;
     default:
       return false;
   }
 }
 
-SdkResult checkMotionMode(MotionMode mode)
+SdkResult checkMotionMode(MotionMode mode, DeviceType type)
 {
-  return isUnsupportedMotionMode(mode) ? SdkResult::UnsupportedDeviceOperation : SdkResult::Ok;
+  return isUnsupportedMotionMode(mode, type) ? SdkResult::UnsupportedDeviceOperation
+                                             : SdkResult::Ok;
 }
 
 std::string toString(DeviceType type)
@@ -75,6 +79,16 @@ std::string toString(SdkResult result)
       return "not_available";
     case SdkResult::InvalidArgument:
       return "invalid_argument";
+    case SdkResult::OperationInProgress:
+      return "operation_in_progress";
+    case SdkResult::ShakeHandFailed:
+      return "shake_hand_failed";
+    case SdkResult::ProtocolMismatch:
+      return "protocol_mismatch";
+    case SdkResult::ControlledDenial:
+      return "controlled_denial";
+    case SdkResult::ConnectFailed:
+      return "connect_failed";
     default:
       return "unknown";
   }
@@ -86,8 +100,8 @@ std::string toString(MotionStatus status)
   {
     case MotionStatus::Damping:
       return "damping";
-    case MotionStatus::Standing:
-      return "standing";
+    case MotionStatus::StandUp:
+      return "stand_up";
     case MotionStatus::Walk:
       return "walk";
     case MotionStatus::BalanceStand:
@@ -106,6 +120,12 @@ std::string toString(MotionStatus status)
       return "sitting";
     case MotionStatus::EmergencyStop:
       return "emergency_stop";
+    case MotionStatus::Gait:
+      return "gait";
+    case MotionStatus::Climb:
+      return "climb";
+    case MotionStatus::LieDown:
+      return "lie_down";
     default:
       return "unknown";
   }

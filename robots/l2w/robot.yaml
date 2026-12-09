@@ -2,10 +2,12 @@ schema_version: 1
 name: l2w
 display_name: 钢镚 L2-W (Genisom AI)
 
-# Base L2-W profile skeleton for the 钢镚 L2-W body-support track (ROADMAP §3.0).
-# Values marked PLACEHOLDER are not measured on a delivered unit. No sensor is
-# declared as present: the vendor camera table documents the Ultra variant only,
-# and the transport that exposes it is unstated. Confirm on the delivered robot.
+# Base L2-W profile for the 钢镚 L2-W body-support track (ROADMAP §3.0).
+# Sensor facts below come from the vendor's public L2 developer docs fetched on
+# 2026-12-09; `runtime: unconfirmed` means they are documented for the base
+# model but not yet observed on a delivered unit. Values marked PLACEHOLDER are
+# not measured. The camera-topic page covers L2-W Ultra only, so no base camera
+# topic/interface is invented here.
 
 frames:
   map: map
@@ -42,8 +44,8 @@ geometry:
 bridge:
   common:
     cmd_vel_topic: /cmd_vel
-    max_linear_vel: 0.6        # PLACEHOLDER: L2-W speed envelope unconfirmed
-    max_angular_vel: 0.8       # PLACEHOLDER
+    max_linear_vel: 0.6        # operational placeholder; vendor 空载最大速度 is 3.7 m/s
+    max_angular_vel: 0.8       # PLACEHOLDER; no documented yaw-rate limit
     cmd_vel_timeout: 0.5
   native:
     backend: mock              # no vendor adapter compiled yet; see src/vendor/README.md
@@ -62,6 +64,7 @@ bridge:
     auto_stand: true
     require_control: true
     mc_rate_hz: 50
+    move_rate_hz: 20.0         # vendor: continuous MoveVelocity at 10-20 Hz
   ros2:
     package: l2w_ros_control
     launch: l2w_control.launch.py
@@ -69,28 +72,86 @@ bridge:
 # Body-track facts that are deliberately not guessed.
 l2w:
   target_model: L2-W
-  device_type_expected: L2
-  device_type_confirmed: false     # confirm the enumerated DeviceType on the unit
+  model_code: ZSXG07
+  sensor_profile_scope: base_only   # never reuse the L2-W Ultra camera/LiDAR table
+  device_type_expected: L2          # docs: L2-W enumerates as L2; L2F is point-foot
+  device_type_confirmed: false      # confirm the enumerated DeviceType on the unit
   firmware_compatibility: unverified
+  docs:
+    fetched: "2026-12-09"
+    product_spec: https://eai.genisomai.com/genisomai/developer/docs/document-mx4dejfy-y12amh
+    accessories: https://eai.genisomai.com/genisomai/developer/docs/document-mx4djvkg-mognmo
+    hardware_interfaces: https://eai.genisomai.com/genisomai/developer/docs/document-mx4e9lwn-yc49n1
+    sdk_quick_start: https://eai.genisomai.com/genisomai/developer/docs/document-mx4ehnd4-l7do5q
+    sdk_control_flow: https://eai.genisomai.com/genisomai/developer/docs/document-mx4ej4ph-nljbdz
+    sdk_interface: https://eai.genisomai.com/genisomai/developer/docs/document-mx4ekhrk-scbfgg
+    sdk_connection: https://eai.genisomai.com/genisomai/developer/docs/document-mx4elksj-ufgxmu
+    sdk_robot_control: https://eai.genisomai.com/genisomai/developer/docs/document-mx4emw5s-043i7n
+    sdk_data: https://eai.genisomai.com/genisomai/developer/docs/document-mx4eny6x-o4ohlx
+    sdk_callbacks_types: https://eai.genisomai.com/genisomai/developer/docs/document-mx4esn5r-sa77bx
+    camera_topics: https://eai.genisomai.com/genisomai/developer/docs/document-mx4erkk9-s8ig6u
+  specs:
+    dimensions_standing_mm: [765, 480, 500]
+    dimensions_lying_mm: [785, 580, 195]
+    mass_kg: 27.6
+    compute: 8-core CPU
+    dof: 16                          # 12 leg + 4 wheel
+    max_speed_no_load_mps: 3.7
+    payload_kg: 16
+    battery: 14 Ah / 705.6 Wh / 4.5 kg
+    stair_height_cm: 25
+    ingress_protection: body IP66 / wheel hub IP67
+  base_vs_ultra:
+    stereo_camera: "both: 双目相机"
+    imu: "both: 1"
+    surround_fisheye: "base none; Ultra 4"
+    lidar_3d: "base none; Ultra standard"
+    gps_rtk: "base none; Ultra standard (2 RTK connectors)"
+    microphone_speaker: "base none; Ultra standard"
+    hard_emergency_stop: "base none; Ultra fitted"
+    compute: "base 8-core CPU; Ultra 8-core + 6-core (80 TOPS)"
   vendor_sdk:
-    present: false                 # SDK not shipped / licence terms undocumented
+    present: false                 # public docs exist; SDK files/licence still not delivered
     headers: false
     licence: not_documented
+    public_docs: true
     transports:
       - udp:8082
       - websocket:8081
 
-# Sensor fit is unknown for the base L2-W. Nothing here is an input source.
+# Documented base-model sensor fit. `runtime: unconfirmed` because these facts
+# come from the product page, not from the delivered unit. The camera TOPIC
+# page is explicitly L2-W Ultra only, so the base camera stream stays unbound.
 sensors:
-  status: unconfirmed
-  forward_camera: unknown          # a forward camera is the prerequisite for terrain_recognizer
-  stereo_camera: unknown           # documented on the Ultra page only
-  surround_camera: unknown         # documented on the Ultra page only
-  lidar_3d: unknown                # listed on the Ultra; data interface undocumented
-  gps_rtk: unknown                 # listed on the Ultra; data interface undocumented
-  imu: unknown
-  transport: unstated              # SDK pull vs on-robot graph is not documented
-  dino_v3: unconfigured            # stays unconfigured until a forward camera is confirmed
+  status: documented_base_only
+  runtime: unconfirmed
+  stereo_camera:
+    present: true
+    detail: "base L2-W integrates a stereo camera; resolution/fps/FOV/interface not documented for base"
+  imu:
+    present: true
+    count: 1
+  fill_light:
+    present: true
+    position: front
+  forward_camera:
+    present: true                   # stereo camera is forward-looking
+    interface: unknown              # only the Ultra topic table is published
+    dino_v3_usable: false           # no documented base stream/rate to feed the model
+  surround_camera:
+    present: false                  # 4 fisheye cameras are Ultra-only
+  lidar_3d:
+    present: false                  # "3D 激光雷达" is Ultra-only
+  gps_rtk:
+    present: false                  # GPS/RTK and the two RTK connectors are Ultra-only
+  microphone_speaker:
+    present: false                  # Ultra-only
+  hard_emergency_stop:
+    present: false                  # base uses the remote-controller e-stop; hard e-stop is Ultra-only
+  transport:
+    documented: false               # base camera/LiDAR transport is not stated
+    ultra_topics_example: /front_stereo_camera/*  # Ultra-only, do not apply to base
+  dino_v3: unconfigured             # stays unconfigured until a base stream is confirmed
 
 navigation:
   # PLACEHOLDER values: copied conservatively, not measured on L2-W.

@@ -46,7 +46,7 @@ MockL2Sdk::MockL2Sdk(const MockOptions& options) : options_(options)
                   .count();
 
   state_.battery_soc = 0.80;
-  state_.motion_status = MotionStatus::Standing;
+  state_.motion_status = MotionStatus::StandUp;
   state_.control_source = ControlSource::Sdk;
   state_.joint_names = {"fl_hip", "fr_hip", "rl_hip", "rr_hip"};
   state_.joint_temperatures_c = {31.0, 32.0, 30.5, 31.5};
@@ -143,6 +143,10 @@ SdkResult MockL2Sdk::moveVelocity(double vx, double vy, double yaw_rate, int /*t
   if (!has_control_.load())
   {
     return SdkResult::NotControlled;
+  }
+  if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(yaw_rate))
+  {
+    return SdkResult::InvalidArgument;  // vendor: NaN/inf -> std::errc::invalid_argument
   }
   std::lock_guard<std::mutex> lock(mutex_);
   cmd_vx_ = vx;
@@ -256,7 +260,9 @@ void MockL2Sdk::tick(double dt)
     sample.stamp_ns = stamp_ns_;
     sample.pose = pose_;
     sample.world_velocity = Vector3d{world_vx, world_vy, 0.0};
+    sample.world_angular_velocity = Vector3d{0.0, 0.0, cmd_yaw_rate_};
     sample.body_velocity = Vector3d{cmd_vx_, cmd_vy_, 0.0};
+    sample.body_angular_velocity = Vector3d{0.0, 0.0, cmd_yaw_rate_};
     sample.valid = true;
 
     ++tick_count_;

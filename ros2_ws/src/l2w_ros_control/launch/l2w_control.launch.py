@@ -49,6 +49,7 @@ BRIDGE_PARAMETERS = {
     'auto_stand': (bool, True),
     'require_control': (bool, True),
     'mc_rate_hz': (int, 50),
+    'move_rate_hz': (float, 20.0),
 }
 
 _DESCRIPTIONS = {
@@ -57,6 +58,7 @@ _DESCRIPTIONS = {
     'odom_topic': 'nav_msgs/Odometry topic (vendor world frame, unanchored)',
     'publish_tf': 'Broadcast odom -> base_link from McData (dead reckoning only)',
     'state_timeout': 'McData staleness window; odometry and motion stop after it',
+    'move_rate_hz': 'MoveVelocity cadence (vendor: 10-20 Hz); 0 sends every control step',
 }
 
 _TRUE_WORDS = ('true', '1', 'yes', 'on')

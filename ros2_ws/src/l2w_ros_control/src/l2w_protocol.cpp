@@ -247,12 +247,12 @@ bool decodeFrame(const uint8_t* data, size_t size, FrameType& type, uint32_t& se
 
 std::vector<uint8_t> encodeMcData(const McData& sample)
 {
+  // Field order mirrors the documented `MotionData` struct (stamp first here
+  // because the ONS2 envelope carries it explicitly), plus the ONS2 `valid`
+  // byte. This is still the ONS2 test envelope, not the vendor wire format.
   std::vector<uint8_t> out;
-  out.reserve(113);
+  out.reserve(161);
   putI64(out, sample.stamp_ns);
-  putF64(out, sample.pose.position.x);
-  putF64(out, sample.pose.position.y);
-  putF64(out, sample.pose.position.z);
   putF64(out, sample.pose.orientation.w);
   putF64(out, sample.pose.orientation.x);
   putF64(out, sample.pose.orientation.y);
@@ -260,9 +260,18 @@ std::vector<uint8_t> encodeMcData(const McData& sample)
   putF64(out, sample.world_velocity.x);
   putF64(out, sample.world_velocity.y);
   putF64(out, sample.world_velocity.z);
+  putF64(out, sample.pose.position.x);
+  putF64(out, sample.pose.position.y);
+  putF64(out, sample.pose.position.z);
+  putF64(out, sample.world_angular_velocity.x);
+  putF64(out, sample.world_angular_velocity.y);
+  putF64(out, sample.world_angular_velocity.z);
   putF64(out, sample.body_velocity.x);
   putF64(out, sample.body_velocity.y);
   putF64(out, sample.body_velocity.z);
+  putF64(out, sample.body_angular_velocity.x);
+  putF64(out, sample.body_angular_velocity.y);
+  putF64(out, sample.body_angular_velocity.z);
   out.push_back(sample.valid ? 1u : 0u);
   return out;
 }
@@ -272,14 +281,18 @@ bool decodeMcData(const uint8_t* data, size_t size, McData& sample, std::string*
   const uint8_t* p = data;
   const uint8_t* end = data + size;
   uint8_t valid = 0;
-  if (!readI64(p, end, sample.stamp_ns) || !readF64(p, end, sample.pose.position.x) ||
-      !readF64(p, end, sample.pose.position.y) || !readF64(p, end, sample.pose.position.z) ||
-      !readF64(p, end, sample.pose.orientation.w) || !readF64(p, end, sample.pose.orientation.x) ||
-      !readF64(p, end, sample.pose.orientation.y) || !readF64(p, end, sample.pose.orientation.z) ||
-      !readF64(p, end, sample.world_velocity.x) || !readF64(p, end, sample.world_velocity.y) ||
-      !readF64(p, end, sample.world_velocity.z) || !readF64(p, end, sample.body_velocity.x) ||
+  if (!readI64(p, end, sample.stamp_ns) || !readF64(p, end, sample.pose.orientation.w) ||
+      !readF64(p, end, sample.pose.orientation.x) || !readF64(p, end, sample.pose.orientation.y) ||
+      !readF64(p, end, sample.pose.orientation.z) || !readF64(p, end, sample.world_velocity.x) ||
+      !readF64(p, end, sample.world_velocity.y) || !readF64(p, end, sample.world_velocity.z) ||
+      !readF64(p, end, sample.pose.position.x) || !readF64(p, end, sample.pose.position.y) ||
+      !readF64(p, end, sample.pose.position.z) || !readF64(p, end, sample.world_angular_velocity.x) ||
+      !readF64(p, end, sample.world_angular_velocity.y) ||
+      !readF64(p, end, sample.world_angular_velocity.z) || !readF64(p, end, sample.body_velocity.x) ||
       !readF64(p, end, sample.body_velocity.y) || !readF64(p, end, sample.body_velocity.z) ||
-      !readU8(p, end, valid))
+      !readF64(p, end, sample.body_angular_velocity.x) ||
+      !readF64(p, end, sample.body_angular_velocity.y) ||
+      !readF64(p, end, sample.body_angular_velocity.z) || !readU8(p, end, valid))
   {
     if (error != nullptr)
     {

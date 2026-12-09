@@ -21,6 +21,8 @@ robots/
 │   └── neupan/
 │       ├── config.yaml
 │       └── planner.yaml
+├── l2w/                         # Genisom L2-W body bridge, tuning pending
+│   └── robot.yaml
 └── _template/
     └── robot.yaml
 ```
@@ -70,7 +72,9 @@ The profiles are the source of truth for robot-specific values. `geometry.sensor
 (`pc_to_scan` and `map_planner`), `robots/<robot>/neupan/`, and the SW01 ROS2
 `cmd_vel_topic` are wired from `robots/<robot>/robot.yaml`. The Go2, SW01, and
 Dobot entries start their drivers, readiness gates, navigation stack, mission,
-waypoint, rosbridge, Foxglove, health, and control in tmux dashboards.
+waypoint, rosbridge, Foxglove, health, and control in tmux dashboards. The L2-W
+entry currently provides the profile + ROS 2 bridge include only; its vendor SDK
+adapter and planner tuning are still pending hardware.
 
 ## Safety
 

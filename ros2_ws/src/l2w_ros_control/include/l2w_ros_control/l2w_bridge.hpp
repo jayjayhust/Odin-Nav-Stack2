@@ -49,6 +49,7 @@ struct BridgeConfig
   bool require_control = true;   // TakeControl before the first command
   int sdk_timeout_ms = 2000;     // Connect/TakeControl timeout passed to the adapter
   int mc_rate_hz = 50;           // SetMcConfig rate
+  double move_rate_hz = 20.0;    // [Hz] documented 10-20 Hz MoveVelocity cadence; 0 = every step
 };
 
 /** @brief Vendor world pose copied into `nav_msgs/Odometry`; never anchored to `map`. */
@@ -57,6 +58,7 @@ struct OdometrySample
   int64_t stamp_ns = 0;
   Pose pose;
   Vector3d body_velocity;
+  Vector3d body_angular_velocity;
   Vector3d world_velocity;
   bool anchored = false;  // always false until a map->odom correction is measured
 };
@@ -167,7 +169,9 @@ private:
   bool stand_requested_ = false;
   bool initialized_ = false;
   bool shut_down_ = false;
+  bool have_move_sent_ = false;
   std::chrono::steady_clock::time_point last_control_attempt_{};
+  std::chrono::steady_clock::time_point last_move_sent_{};
 
   BridgeStatus status_;
 };

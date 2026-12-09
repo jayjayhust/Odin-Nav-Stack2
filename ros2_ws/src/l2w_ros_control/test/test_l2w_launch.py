@@ -42,6 +42,7 @@ def test_profile_sets_every_declared_bridge_argument():
     assert args['ws_port'] == '8081'
     assert args['publish_tf'] == 'true'
     assert args['odom_topic'] == '/l2w/odometry'
+    assert args['move_rate_hz'] == '20.0'
 
 
 def test_launch_arguments_are_typed_for_the_node():
@@ -60,17 +61,28 @@ def test_launch_arguments_are_typed_for_the_node():
     assert params['backend'] == 'mock'
 
 
-def test_base_model_and_unconfirmed_capabilities_are_explicit():
+def test_base_model_and_documented_capabilities_are_explicit():
     profile = robot_profile.load_profile(PROFILE)
     assert profile['l2w']['target_model'] == 'L2-W'
+    assert profile['l2w']['model_code'] == 'ZSXG07'
+    assert profile['l2w']['sensor_profile_scope'] == 'base_only'
     assert profile['l2w']['device_type_expected'] == 'L2'
     assert profile['l2w']['device_type_confirmed'] is False
     assert profile['l2w']['firmware_compatibility'] == 'unverified'
+    assert profile['l2w']['docs']['fetched'] == '2026-12-09'
+
     sensors = profile['sensors']
-    assert sensors['status'] == 'unconfirmed'
+    assert sensors['status'] == 'documented_base_only'
+    assert sensors['runtime'] == 'unconfirmed'
+    assert sensors['stereo_camera']['present'] is True
+    assert sensors['imu']['present'] is True
+    assert sensors['fill_light']['present'] is True
+    assert sensors['forward_camera']['present'] is True
+    assert sensors['forward_camera']['interface'] == 'unknown'
+    for key in ('surround_camera', 'lidar_3d', 'gps_rtk', 'microphone_speaker',
+                'hard_emergency_stop'):
+        assert sensors[key]['present'] is False
     assert sensors['dino_v3'] == 'unconfigured'
-    for key in ('forward_camera', 'stereo_camera', 'surround_camera', 'lidar_3d', 'gps_rtk'):
-        assert sensors[key] == 'unknown'
     assert robot_profile.terrain_recognizer_spec(profile)['backend'] == ''
 
 

@@ -151,6 +151,7 @@ void L2Bridge::step()
     odometry.stamp_ns = sample.stamp_ns;
     odometry.pose = sample.pose;
     odometry.body_velocity = sample.body_velocity;
+    odometry.body_angular_velocity = sample.body_angular_velocity;
     odometry.world_velocity = sample.world_velocity;
     odometry.anchored = false;
     output_->publishOdometry(odometry);
@@ -256,6 +257,13 @@ void L2Bridge::step()
       break;
     }
 
+    if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(yaw_rate))
+    {
+      // Documented MoveVelocity contract: NaN/inf is invalid, never forwarded.
+      sendZero("invalid_command", st);
+      break;
+    }
+
     vx = clampValue(vx, config_.max_linear_vel);
     vy = clampValue(vy, config_.max_linear_vel);
     yaw_rate = clampValue(yaw_rate, config_.max_angular_vel);
@@ -266,11 +274,26 @@ void L2Bridge::step()
       break;
     }
 
+    // The vendor documents continuous MoveVelocity at 10-20 Hz. The control
+    // loop may run faster; hold the last command instead of flooding the SDK.
+    if (config_.move_rate_hz > 0.0 && have_move_sent_ &&
+        (now - last_move_sent_) < secondsToDuration(1.0 / config_.move_rate_hz))
+    {
+      st.motion_enabled = true;
+      st.last_reason = "move_hold";
+      break;
+    }
+
     const SdkResult result = sdk_->moveVelocity(vx, vy, yaw_rate, config_.sdk_timeout_ms);
     setResult(result, st);
     ++st.move_commands;
     st.motion_enabled = (result == SdkResult::Ok);
     st.last_reason = st.motion_enabled ? "move" : "move_failed";
+    if (st.motion_enabled)
+    {
+      have_move_sent_ = true;
+      last_move_sent_ = now;
+    }
   } while (false);
 
   commitStatus(st);
@@ -312,6 +335,7 @@ bool L2Bridge::driveablePosture() const
     case MotionStatus::Stair:
     case MotionStatus::Crawl:
     case MotionStatus::CrawlWalk:
+    case MotionStatus::Gait:
       return true;
     default:
       return false;
@@ -338,6 +362,7 @@ SdkResult L2Bridge::sendZero(const char* reason, BridgeStatus& status)
     result = sdk_->moveVelocity(0.0, 0.0, 0.0, config_.sdk_timeout_ms);
     ++status.zero_commands;
   }
+  have_move_sent_ = false;
   status.motion_enabled = false;
   status.last_reason = reason;
   setResult(result, status);

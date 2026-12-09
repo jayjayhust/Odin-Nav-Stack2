@@ -114,7 +114,9 @@ TEST(L2wProtocol, McDataRoundTrip)
   sample.pose.position = Vector3d{1.5, -2.25, 0.125};
   sample.pose.orientation = quaternionFromYaw(0.75);
   sample.world_velocity = Vector3d{0.1, 0.2, 0.3};
+  sample.world_angular_velocity = Vector3d{0.01, 0.02, 0.03};
   sample.body_velocity = Vector3d{-0.4, 0.5, 0.0};
+  sample.body_angular_velocity = Vector3d{-0.05, 0.06, 0.07};
   sample.valid = true;
 
   const auto payload = encodeMcData(sample);
@@ -136,7 +138,9 @@ TEST(L2wProtocol, McDataRoundTrip)
   EXPECT_DOUBLE_EQ(decoded.pose.position.x, 1.5);
   EXPECT_DOUBLE_EQ(decoded.pose.position.y, -2.25);
   EXPECT_DOUBLE_EQ(decoded.pose.orientation.z, sample.pose.orientation.z);
+  EXPECT_DOUBLE_EQ(decoded.world_angular_velocity.z, 0.03);
   EXPECT_DOUBLE_EQ(decoded.body_velocity.x, -0.4);
+  EXPECT_DOUBLE_EQ(decoded.body_angular_velocity.z, 0.07);
   EXPECT_TRUE(decoded.valid);
 }
 
@@ -257,6 +261,7 @@ protected:
     config.require_control = true;
     config.cmd_vel_timeout = 0.5;
     config.state_timeout = 1.0;
+    config.move_rate_hz = 0.0;  // unit tests exercise every step; cadence has its own test
     bridge_ = std::make_unique<L2Bridge>(std::move(sdk), config, &output_,
                                          [this]() { return clock_.now(); });
   }
@@ -282,7 +287,7 @@ TEST_F(BridgeFixture, InitOrderTakesControlBeforeMcConfig)
 TEST_F(BridgeFixture, StandsUpBeforeDrivingThenClamps)
 {
   ASSERT_TRUE(bridge_->init());
-  mock_->setMotionStatus(MotionStatus::Standing);
+  mock_->setMotionStatus(MotionStatus::StandUp);
   mock_->tick(0.02);
 
   bridge_->setCommand(5.0, -5.0, 5.0);  // deliberately over the limits
@@ -321,6 +326,53 @@ TEST_F(BridgeFixture, CommandWatchdogSendsZero)
   ASSERT_FALSE(mock_->moveCalls().empty());
   EXPECT_DOUBLE_EQ(mock_->moveCalls().back().vx, 0.0);
   EXPECT_GT(mock_->stopCallCount(), 0);
+}
+
+TEST_F(BridgeFixture, InvalidCommandZerosInsteadOfReachingSdk)
+{
+  ASSERT_TRUE(bridge_->init());
+  mock_->setMotionStatus(MotionStatus::Walk);
+  mock_->tick(0.02);
+  bridge_->setCommand(std::nan(""), 0.0, 0.0);
+  bridge_->step();
+
+  EXPECT_EQ(bridge_->status().last_reason, "invalid_command");
+  EXPECT_FALSE(bridge_->status().motion_enabled);
+  ASSERT_FALSE(mock_->moveCalls().empty());
+  EXPECT_DOUBLE_EQ(mock_->moveCalls().back().vx, 0.0);
+}
+
+TEST(L2wCadence, ThrottlesMoveVelocityToConfiguredRate)
+{
+  MockOptions options;
+  options.auto_tick = false;
+  auto sdk = std::make_unique<MockL2Sdk>(options);
+  MockL2Sdk* mock = sdk.get();
+
+  FakeClock clock;
+  RecordingOutput output;
+  BridgeConfig config;
+  config.sdk_timeout_ms = 100;
+  config.state_timeout = 1.0;
+  config.move_rate_hz = 20.0;  // documented 10-20 Hz window
+  L2Bridge bridge(std::move(sdk), config, &output, [&clock]() { return clock.now(); });
+
+  ASSERT_TRUE(bridge.init());
+  mock->setMotionStatus(MotionStatus::Walk);
+  mock->tick(0.02);
+  bridge.setCommand(0.2, 0.0, 0.0);
+  bridge.step();
+  EXPECT_EQ(bridge.status().last_reason, "move");
+  const size_t sent = mock->moveCalls().size();
+
+  bridge.step();  // same control step window -> hold, do not flood the SDK
+  EXPECT_EQ(bridge.status().last_reason, "move_hold");
+  EXPECT_EQ(mock->moveCalls().size(), sent);
+
+  clock.advance(0.06);  // > 1/20 Hz
+  bridge.step();
+  EXPECT_EQ(bridge.status().last_reason, "move");
+  EXPECT_GT(mock->moveCalls().size(), sent);
 }
 
 TEST_F(BridgeFixture, FaultBlocksAndZeros)
@@ -431,7 +483,7 @@ TEST_F(BridgeFixture, ShutdownSendsZeroAndReleasesControl)
 TEST(L2wTypes, UnsupportedMotionModes)
 {
   for (MotionMode mode : {MotionMode::Climb, MotionMode::Slim, MotionMode::SkWalk,
-                          MotionMode::Sand, MotionMode::Gait})
+                          MotionMode::Sand})
   {
     EXPECT_TRUE(isUnsupportedMotionMode(mode)) << toString(mode);
     EXPECT_EQ(checkMotionMode(mode), SdkResult::UnsupportedDeviceOperation);
@@ -443,6 +495,11 @@ TEST(L2wTypes, UnsupportedMotionModes)
     EXPECT_FALSE(isUnsupportedMotionMode(mode)) << toString(mode);
     EXPECT_EQ(checkMotionMode(mode), SdkResult::Ok);
   }
+  // Gait is documented for wheeled L2-W / L2-W Ultra only.
+  EXPECT_FALSE(isUnsupportedMotionMode(MotionMode::Gait, DeviceType::L2));
+  EXPECT_FALSE(isUnsupportedMotionMode(MotionMode::Gait, DeviceType::L2Ultra));
+  EXPECT_TRUE(isUnsupportedMotionMode(MotionMode::Gait, DeviceType::L2F));
+  EXPECT_TRUE(isUnsupportedMotionMode(MotionMode::Gait, DeviceType::Unknown));
 }
 
 TEST(L2wTypes, DeviceTypeParsing)

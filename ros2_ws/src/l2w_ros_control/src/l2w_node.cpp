@@ -96,6 +96,7 @@ public:
     const double publish_rate = declare_parameter("publish_rate", 1.0);
     const int sdk_timeout = static_cast<int>(declare_parameter("sdk_timeout", 2000));
     const int mc_rate_hz = static_cast<int>(declare_parameter("mc_rate_hz", 50));
+    const double move_rate_hz = declare_parameter("move_rate_hz", 20.0);
 
     BridgeConfig config;
     config.max_linear_vel = declare_parameter("max_linear_vel", 0.6);
@@ -106,6 +107,7 @@ public:
     config.require_control = declare_parameter("require_control", true);
     config.sdk_timeout_ms = sdk_timeout;
     config.mc_rate_hz = mc_rate_hz;
+    config.move_rate_hz = move_rate_hz;
     config.connection.host = host_.empty() ? envOrDefault("L2W_ROBOT_IP", "") : host_;
     config.connection.udp_port = static_cast<uint16_t>(udp_port);
     config.connection.ws_port = static_cast<uint16_t>(ws_port);
@@ -120,8 +122,9 @@ public:
       options.device_type = parseDeviceType(device_type);
       sdk = std::make_unique<MockL2Sdk>(options);
       RCLCPP_WARN(get_logger(),
-                  "backend=mock: synthetic 50 Hz McData, planar point-robot integration; "
-                  "NOT hardware");
+                  "backend=mock: synthetic %d Hz McData, planar point-robot integration; "
+                  "NOT hardware",
+                  mc_rate_hz);
     }
     else if (backend_ == "vendor")
     {
@@ -211,8 +214,11 @@ public:
     msg.twist.twist.linear.x = sample.body_velocity.x;
     msg.twist.twist.linear.y = sample.body_velocity.y;
     msg.twist.twist.linear.z = sample.body_velocity.z;
-    // The vendor McData sample carries no covariance and no yaw-rate twist; both
-    // stay zero and the pose is labelled unanchored instead of guessed.
+    msg.twist.twist.angular.x = sample.body_angular_velocity.x;
+    msg.twist.twist.angular.y = sample.body_angular_velocity.y;
+    msg.twist.twist.angular.z = sample.body_angular_velocity.z;
+    // The vendor McData sample carries no covariance; it stays zero and the
+    // pose is labelled unanchored instead of guessed.
     odom_pub_->publish(msg);
 
     if (publish_tf_ && tf_broadcaster_)
@@ -320,9 +326,10 @@ private:
         << ",\"zero_commands\":" << st.zero_commands
         << ",\"odometry_samples\":" << st.odometry_samples
         << ",\"tf_published\":" << (publish_tf_ ? "true" : "false")
-        << ",\"sensors\":{\"status\":\"unconfirmed\",\"forward_camera\":\"unknown\","
-           "\"lidar_3d\":\"unknown\",\"gps_rtk\":\"unknown\""
-        << ",\"dino_v3\":\"unconfigured\"}"
+        << ",\"sensors\":{\"status\":\"documented_base_only\",\"runtime\":\"unconfirmed\","
+           "\"stereo_camera\":\"present\",\"imu\":\"present\",\"fill_light\":\"present\""
+        << ",\"surround_camera\":\"absent\",\"lidar_3d\":\"absent\",\"gps_rtk\":\"absent\""
+        << ",\"hard_estop\":\"absent\",\"dino_v3\":\"unconfigured\"}"
         << ",\"joint_names\":[";
     for (size_t i = 0; i < rs.joint_names.size(); ++i)
     {

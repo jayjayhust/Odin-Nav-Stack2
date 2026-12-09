@@ -16,10 +16,12 @@
  * @brief Transport-agnostic data model of the 钢镚 L2-W (Genisom AI) body.
  *
  * Every field here is taken from the vendor's published SDK surface
- * (docs/ROADMAP.md §3.0): `DeviceType` L2/L2F/L2_ULTRA, `OnMcData` carrying a
- * w-x-y-z quaternion, world and body velocities, world position and a
- * nanosecond stamp, and `RobotState` carrying battery, motion status, joint
- * temperatures and control source. Nothing in this file is a measured value.
+ * (docs/ROADMAP.md §3.0 and the 2026-12-09 L2 developer docs): `DeviceType`
+ * L2/L2F/L2_ULTRA, `OnMcData` carrying a w-x-y-z quaternion, world position,
+ * world/body linear and angular velocity and a nanosecond stamp, and
+ * `RobotState` carrying battery, motion status, joint temperatures and control
+ * source. Nothing in this file is a measured value; see docs/l2w_bringup.md for
+ * the documented fields and the still-undocumented wire format.
  */
 #ifndef L2W_ROS_CONTROL_L2W_TYPES_HPP
 #define L2W_ROS_CONTROL_L2W_TYPES_HPP
@@ -40,7 +42,10 @@ enum class DeviceType : int
   L2Ultra = 3,
 };
 
-/** @brief Result of one SDK call. Values are ONS2-internal; map them to vendor codes in the adapter. */
+/**
+ * @brief Result of one SDK call. Values are ONS2-internal; the vendor adapter
+ * maps the documented `std::error_code` values onto these categories.
+ */
 enum class SdkResult : int
 {
   Ok = 0,
@@ -51,14 +56,25 @@ enum class SdkResult : int
   Fault = 5,
   NotAvailable = 6,  // vendor SDK not compiled / not reachable
   InvalidArgument = 7,
+  OperationInProgress = 8,  // same operation already running
+  ShakeHandFailed = 9,
+  ProtocolMismatch = 10,
+  ControlledDenial = 11,
+  ConnectFailed = 12,
 };
 
-/** @brief `MOTION_STATUS_*` values named in the roadmap. */
+/**
+ * @brief `MOTION_STATUS_*` values named in the vendor docs.
+ *
+ * `Walk` is the documented "standing completed, can move" state; `StandUp` is
+ * the transition. `Gait` is the wheeled-device precision gait. `Damping`,
+ * `Sitting` and `EmergencyStop` are ONS2-internal convenience states.
+ */
 enum class MotionStatus : int
 {
   Unknown = 0,
   Damping = 1,
-  Standing = 2,
+  StandUp = 2,
   Walk = 3,
   BalanceStand = 4,
   Stair = 5,
@@ -68,6 +84,9 @@ enum class MotionStatus : int
   Locked = 9,
   Sitting = 10,
   EmergencyStop = 11,
+  Gait = 12,
+  Climb = 13,
+  LieDown = 14,
 };
 
 enum class ControlSource : int
@@ -117,10 +136,12 @@ struct Pose
  */
 struct McData
 {
-  int64_t stamp_ns = 0;  // vendor nanosecond stamp
+  int64_t stamp_ns = 0;  // vendor nanosecond stamp; epoch not documented
   Pose pose;
-  Vector3d world_velocity;
-  Vector3d body_velocity;
+  Vector3d world_velocity;          // [m/s] vendor `v_world`
+  Vector3d world_angular_velocity;  // [rad/s] vendor `omega_world`
+  Vector3d body_velocity;           // [m/s] vendor `v_body`
+  Vector3d body_angular_velocity;   // [rad/s] vendor `omega_body`
   bool valid = false;
 };
 
@@ -154,10 +175,11 @@ struct FaultData
 /**
  * @brief Motion modes a profile may request.
  *
- * Supported: Walk, BalanceStand, Stair, Crawl, CrawlWalk, PosControl, Locked.
- * Documented unsupported: Climb, Slim, SkWalk, Sand. `Gait` is wheeled-only, so
- * it is unsupported on this quadruped. None of the unsupported modes may appear
- * in a shipped profile.
+ * Supported on all L2 types: Walk, BalanceStand, Stair, Crawl, CrawlWalk,
+ * PosControl, Locked. Documented unsupported on all L2 types: Climb, Slim,
+ * SkWalk, Sand. `Gait` is supported only on wheeled device types (L2-W and
+ * L2-W Ultra) and rejected on the point-foot L2F. None of the unsupported modes
+ * may appear in a shipped profile.
  */
 enum class MotionMode : int
 {
@@ -175,10 +197,11 @@ enum class MotionMode : int
   Gait = 11,
 };
 
-bool isUnsupportedMotionMode(MotionMode mode);
+/** @brief `type` matters only for `Gait`; defaults to the wheeled L2-W. */
+bool isUnsupportedMotionMode(MotionMode mode, DeviceType type = DeviceType::L2);
 
 /** @brief Ok for a supported mode, UnsupportedDeviceOperation otherwise. */
-SdkResult checkMotionMode(MotionMode mode);
+SdkResult checkMotionMode(MotionMode mode, DeviceType type = DeviceType::L2);
 
 std::string toString(DeviceType type);
 std::string toString(SdkResult result);

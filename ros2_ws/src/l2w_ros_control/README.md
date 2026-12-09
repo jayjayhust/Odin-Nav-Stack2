@@ -19,6 +19,9 @@ delivered unit must confirm.
 The vendor SDK is probed with `find_path(... QUIET)` / `find_library(... QUIET)`.
 The build succeeds without it, following the ONNX Runtime precedent; the adapter
 is not implemented yet because the SDK headers and licence terms are unavailable.
+The public L2 developer docs are transcribed in `docs/l2w_bringup.md` (fetched
+2026-12-09); the base L2-W is documented with a stereo camera, one IMU and a
+front fill light, but its camera topic/transport is not published.
 
 ## Test
 
