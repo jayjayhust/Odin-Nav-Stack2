@@ -24,7 +24,7 @@
 
 | 范围 | 状态 | 验证门槛 / 依据 | 下一步 |
 |---|---|---|---|
-| 钢镚 L2-W 本体支持（ROS 1 / ROS 2） | **仅设计** —— 已从厂商文档确认 SDK 接口面，尚无适配代码；目标为基础款 L2-W 而非 Ultra，传感器配置与 DeviceType 仍待确认 | — | §3.0 |
+| 钢镚 L2-W 本体支持（ROS 1 / ROS 2） | **进行中** —— ROS 2 桥接骨架与基础款 profile 已入树，仅 mock 后端；厂商适配器、DeviceType/固件与全部硬件行为未验证；ROS 1 前端未开始 | ROS 2 Humble 单包 20 gtest + 4 pytest；无硬件 | §3.0 —— 厂商 SDK 适配器、Jetson/Jazzy 构建、实测 footprint/外参 |
 | 地形槽位（ROS 1） | **已在代码树** —— `terrain_recognizer` 节点与后端工厂、`stair_gait` 与 `ramp_slope` 后端、多实例 `TerrainScene`、`/stair_gait/status` 旧格式重发布 | `multifloor/sim/test_recognizers.js`；Jetson 上的首次 `catkin_make` 仍待完成 | 消费方接入（§3.1.2）、逐实例参数（§3.1.3） |
 | 地形槽位（ROS 2） | **仅设计** | — | §3.1.1 |
 | `dino_v3` 后端 | **桩实现** —— 加载参数、不发布任何结论；没有随包 profile 选择它 | 以 `valid=false` 弃权；运行时 = ONNX Runtime C++ | §3.1.4 —— 模型文件、ONNX parity、Jetson 基准 |
@@ -73,15 +73,43 @@
 ### 3.0 四足机器人本体支持 · 钢镚 L2-W / 智身科技
 
 最高优先级。目标为基础款 **L2-W**，不是 **Ultra**，以降低整机成本。来源：[L2 开发文档](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
-（共 20 页，2026-12-04 读取）。文档确认存在：C++17 SDK（`robot_sdk::SDKClient`、
+（产品/规格、配件、硬件接口、SDK 快速开始/控制流/连接/机器人控制/数据/回调与相机 Topic
+页面，2026-12-09 复读）。文档确认存在：C++17 SDK（`robot_sdk::SDKClient`、
 `include/robot_sdk/*.hpp`、`lib/x86_64` 与 `lib/aarch64`），构建环境 Ubuntu 22.04、GCC 11.4、
 CMake ≥3.8、Boost 1.74；默认传输 UDP 8082，WebSocket 8081；设备类型 `L2`、`L2F`、
 `L2_ULTRA`；拉取式控制（`TakeControl` / `ReleaseControl`）、`SoftEmergencyStop`、姿态接口、
 `Move` / `MoveVelocity` / `PosMove`、数据回调、回充/离桩任务，以及相机 Topic 名称（Ultra
 页面）。这些设备类型共用同一套 SDK 接口面，但不得把 Ultra 的传感器配置套到基础款 L2-W 上；
-交付机到位时要确认实际枚举出的 `DeviceType` 与传感器配置。文档**没有**记录：ROS 1/ROS 2、
+文档记载的基础款配置是双目相机、1 个 IMU 与补光灯，交付机仍须实测确认。接入时要确认实际
+枚举出的 `DeviceType` 与固件。文档**没有**记录：ROS 1/ROS 2、
 Zenoh 或 DDS 接口面，ROS 驱动，URDF 或仿真资产，SDK 许可与获取条款。因此 ROS 适配器需要
 我们自己写，以下任何条目都不得假设机器人已经在跑 ROS。
+
+**状态（2026-12-09）：进行中——仅有 mock 桥接骨架已入树，尚无硬件验证。**
+`l2w_ros_control`（ROS 2）通过 `robots/l2w/robot.yaml` → `bridge.ros2` 接入，与 `sw01`、`go2`
+走同一条 profile/bringup 路径，不是平行新栈。目前已落地：
+
+- SDK 接缝与桥接骨架：`L2Sdk` 抽象、mock 后端（合成 50 Hz `McData` + 平面积分），以及厂商
+  SDK 缺失时报告 `backend_unavailable` / `valid=false` 的厂商桩。控制权生命周期、命令看门狗、
+  停车显式置零与同步调用工作线程已就位；实际只跑通 mock 路径。
+- 状态与里程计：`OnMcData` 结构的样本发布 `nav_msgs/Odometry` 与 `odom → base_link`，始终
+  未锚定；twist 携带机体系线速度与角速度。
+- 运动接口：`/cmd_vel` → `MoveVelocity`，限幅并带看门狗，拒绝 NaN/inf，按文档 10–20 Hz 发送
+  节奏（`move_rate_hz`，默认 20），带姿态门控与文档错误码分类。
+- profile：基础款传感器存在性与规格、SDK 文档链接、速度包络占位（0.6 m/s 运行限幅，厂商
+  空载上限 3.7 m/s）与 footprint/外参 PLACEHOLDER；`terrain_recognizer.backend` 为空，
+  `dino_v3` 保持未配置。
+- 测试：20 gtest + 4 pytest，仅在 ROS 2 Humble 上单独构建该包；完整 `ros2_ws` 与 Jetson 上的
+  Jazzy 构建仍未通过。
+
+**已有文档依据 vs. 仍未知。** 文档现在明确了基础款 L2-W 的传感器配置（双目相机、1 个 IMU、
+前部补光灯；没有三维 LiDAR、GPS/RTK、环视鱼眼、麦克风/扬声器与硬急停——这些都是 Ultra
+独有）、8 核 CPU 与 16 DOF，以及 SDK 端口、回调频率、`MotionData` 字段、指令前置条件、控制权、
+软急停与错误码名称。仍无文档：线格式（帧头、长度、校验、字节序、心跳间隔）、`McData` 时间戳
+纪元（只说明单位为纳秒）、基础款相机的 Topic/格式/频率/传输方式（已公布的相机表仅属 Ultra）、
+交付机的 `DeviceType` 与固件、SDK 包与许可。`L2W1` 仍只是 ONS2 回环测试封装，不是厂商线格式。
+待硬件验证：真实 UDP/WebSocket 上的厂商适配器、Jetson/Jazzy 构建、相机传输、footprint/外参/
+速度包络、里程计/TF 对 MindSLAM 的漂移、楼梯姿态、软件急停与控制权丢失交接。
 
 1. **SDK 接入与自建桥接。** 用一个节点包住 `SDKClient`，对外提供 ROS 1 与 ROS 2 两个前端，
    通过与 Go2、Dobot 桥接相同的逐机器人 profile 路径选择。桥接负责控制权生命周期（首条
@@ -102,20 +130,22 @@ Zenoh 或 DDS 接口面，ROS 驱动，URDF 或仿真资产，SDK 许可与获�
    `StandUp` 后确认 `MOTION_STATUS_WALK` 再行驶，`BalanceStandUp` 后确认
    `MOTION_STATUS_BALANCE_STAND` 再调用 `Turn`、`ControlHead` 或 `HighLowStance`。
    `Stair`、`Crawl`、`CrawlWalk`、`PosControl`、`Locked` 受支持；`Climb`、`Slim`、`SkWalk`、
-   `Sand` 返回 `UnsupportedDeviceOperation`，`Gait` 文档写明仅轮足设备类型可用，因此它们都
-   不得出现在随包 profile 中。每条停车路径都必须显式发送零速度——即使应用循环同时停止，
-   文档也要求这样做。
-4. **传感器数据。** 写桥接之前先确认基础款 L2-W 的实际传感器配置；厂商当前记录的相机表属于
-   Ultra 变体，列出 `/front_stereo_camera/left/nv12`、`/front_stereo_camera/left/rgb`、
+   `Sand` 在所有 L2 变体上都返回 `UnsupportedDeviceOperation`。`Gait` 是轮足模式的例外：
+   轮足基础款 L2-W（`DeviceType::L2`）与 L2-W Ultra（`L2_ULTRA`）受支持，点足 L2F 被拒绝——
+   因此 profile 校验按 `DeviceType` 门控，而不是整体禁用。每条停车路径都必须显式发送零速度
+   ——即使应用循环同时停止，文档也要求这样做。
+4. **传感器数据。** 基础款 L2-W 的传感器配置现在已有文档依据：双目相机、1 个 IMU、前部
+   补光灯；没有三维 LiDAR、GPS/RTK、环视鱼眼、麦克风/扬声器与硬急停（这些都是 Ultra 独有）。
+   仍未知的是基础款相机如何暴露：已公布的 Topic 表明确属于 Ultra，列出
+   `/front_stereo_camera/left/nv12`、`/front_stereo_camera/left/rgb`、
    `/front_stereo_camera/nv12`、`/front_stereo_camera/left/compressed`、
    `/front_stereo_camera/compressed`、`/surround_camera/{front,rear,left,right}/compressed` 与
-   `/surround_camera/stitched/nv12`，但没有说明这些 Topic 由什么传输层暴露。不要假设基础款
-   全部具备；接入时确认交付机实际提供的流是经 SDK 拉取，还是来自机器人内部图。前视相机用于
-   `terrain_recognizer`；Ultra 的双目与环视不作假设。若基础款 L2-W 没有合适的前视相机，
-   `dino_v3` 保持未配置，不得虚构输入源。其余数据用 `SetImuConfig`（0–100 Hz）、
-   `SetLuxConfig`、`SetMcConfig`、`SetSpeedReportConfig`（1–50 Hz）与
-   `SetJointStateConfig` 选择；关节数组必须按 `names` 匹配，不能假设固定索引。规格表列出
-   Ultra 带三维 LiDAR 与 GPS/RTK，但文档没有给出它们的数据接口，基础款也不假设具备。
+   `/surround_camera/stitched/nv12`，但没有给出基础款的 Topic、格式、频率或传输方式
+   （SDK 拉取还是机器人内部图）。不要把 Ultra 的行照抄到基础款 profile。前视相机用于
+   `terrain_recognizer`，以交付机实际暴露的为准；在实测之前 `dino_v3` 保持 `unconfigured`，
+   不得虚构输入源。其余数据用 `SetImuConfig`（0–100 Hz）、`SetLuxConfig`、`SetMcConfig`、
+   `SetSpeedReportConfig`（1–50 Hz）与 `SetJointStateConfig` 选择；关节数组必须按 `names`
+   匹配，不能假设固定索引。
 5. **仿真与测试验证。** 文档没有 URDF、网格或仿真包，因此 mesh 仿真首先需要 L2-W 的运动学
    模型和来自交付机标定的传感器外参——在此之前任何仿真结果都不作数。验收门槛按顺序：未选择
    L2-W profile 时既有探针判定完全不变；真机上站立/行走与速度跟踪、显式停车；`Odometry`/TF

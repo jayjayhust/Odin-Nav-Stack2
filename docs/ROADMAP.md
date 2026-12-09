@@ -26,7 +26,7 @@ Terms used below:
 
 | Area | State | Gate / evidence | Next step |
 |---|---|---|---|
-| 钢镚 L2-W platform support, ROS 1 / ROS 2 | **Design only** — SDK surface confirmed from vendor docs; target is the base L2-W, not the Ultra variant; sensor fit and DeviceType still to confirm | — | §3.0 |
+| 钢镚 L2-W platform support, ROS 1 / ROS 2 | **In progress** — ROS 2 bridge skeleton and base-only profile in tree, mock backend only; vendor adapter, DeviceType/firmware and all hardware behaviour unverified; ROS 1 front end not started | 20 gtest + 4 pytest on ROS 2 Humble (package only); no hardware | §3.0 — vendor SDK adapter, Jetson/Jazzy build, measured footprint/extrinsics |
 | Terrain slot, ROS 1 | **In tree** — `terrain_recognizer` node and backend factory, `stair_gait` and `ramp_slope` backends, multi-instance `TerrainScene`, legacy `/stair_gait/status` republish | `multifloor/sim/test_recognizers.js`; first `catkin_make` on the Jetson still open | consumer wiring (§3.1.2), per-instance params (§3.1.3) |
 | Terrain slot, ROS 2 | **Design only** | — | §3.1.1 |
 | `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false`; runtime = ONNX Runtime C++ | §3.1.4 — model artifact, ONNX parity, Jetson benchmark |
@@ -78,16 +78,50 @@ documents, and gait actuation stays off by default.
 
 Highest-priority track. Target is the base **L2-W**, not the **Ultra** variant, to keep unit cost
 down. Source: [L2 developer docs](https://eai.genisomai.com/genisomai/developer/docs/directory-mx4d7owy-3wisze)
-(20 pages, read 2026-12-04). What the docs confirm: a C++17 SDK (`robot_sdk::SDKClient`,
-`include/robot_sdk/*.hpp`, `lib/x86_64` and `lib/aarch64`) built with Ubuntu 22.04, GCC 11.4,
-CMake ≥3.8 and Boost 1.74; default transport UDP 8082, WebSocket 8081; device types `L2`, `L2F`
-and `L2_ULTRA`; pull-style control (`TakeControl` / `ReleaseControl`), `SoftEmergencyStop`,
-postures, `Move` / `MoveVelocity` / `PosMove`, data callbacks, recharge/undock tasks, and camera
-topic names (documented on the Ultra page). Treat the SDK surface as common across these device
-types, but do not assume the Ultra sensor fit on the base L2-W; confirm the delivered unit's
-`DeviceType` and sensor set during bring-up. What the docs do **not** document: a ROS 1/ROS 2,
+(product/spec, accessories, hardware interfaces, SDK quick start/control flow/connection/robot
+control/data/callbacks and camera-topic pages, re-read 2026-12-09). What the docs confirm: a
+C++17 SDK (`robot_sdk::SDKClient`, `include/robot_sdk/*.hpp`, `lib/x86_64` and `lib/aarch64`)
+built with Ubuntu 22.04, GCC 11.4, CMake ≥3.8 and Boost 1.74; default transport UDP 8082,
+WebSocket 8081; device types `L2`, `L2F` and `L2_ULTRA`; pull-style control (`TakeControl` /
+`ReleaseControl`), `SoftEmergencyStop`, postures, `Move` / `MoveVelocity` / `PosMove`, data
+callbacks, recharge/undock tasks, and camera topic names (documented on the Ultra page). Treat
+the SDK surface as common across these device types, but do not assume the Ultra sensor fit on
+the base L2-W; the documented base set is a stereo camera, one IMU and a front fill light, which
+the delivered unit still has to confirm. Confirm `DeviceType` and firmware during bring-up.
+What the docs do **not** document: a ROS 1/ROS 2,
 Zenoh or DDS surface, a ROS driver, a URDF or simulation assets, or SDK licence/access terms. The
 ROS adapter is therefore ours to write, and no item below may assume the robot already runs ROS.
+
+**Status (2026-12-09): in progress — mock-only bridge in tree, no hardware validation.**
+`l2w_ros_control` (ROS 2) is included through `robots/l2w/robot.yaml` → `bridge.ros2`, the same
+profile/bringup path as `sw01` and `go2`; it is not a separate stack. Landed so far:
+
+- SDK seam and bridge skeleton: `L2Sdk` abstraction, mock backend (synthetic 50 Hz `McData` plus
+  planar integration) and a vendor stub that reports `backend_unavailable` / `valid=false` when the
+  vendor SDK is absent. Control-lifecycle gating, command watchdog, explicit zero on stop and a
+  worker for synchronous calls are in place; only the mock path is exercised.
+- State and odometry: `OnMcData`-shaped samples publish `nav_msgs/Odometry` and
+  `odom → base_link`, always unanchored; twist carries body linear and angular velocity.
+- Motion interface: `/cmd_vel` → `MoveVelocity`, clamped and watch-dogged, with NaN/inf rejection,
+  documented 10–20 Hz send cadence (`move_rate_hz`, default 20), posture gating and documented
+  error-code categories.
+- Profile: base-only sensor presence/spec, SDK doc links, placeholder speed envelope
+  (0.6 m/s operational clamp vs. the vendor's 3.7 m/s no-load maximum) and footprint/extrinsics
+  PLACEHOLDER; `terrain_recognizer.backend` empty and `dino_v3` unconfigured.
+- Tests: 20 gtest + 4 pytest, run by building only this package on ROS 2 Humble; the full
+  `ros2_ws` and the Jazzy-on-Jetson build are still open.
+
+**Documented basis vs. still unknown.** The docs now state the base L2-W sensor fit (stereo camera,
+one IMU, front fill light; no 3D LiDAR, GPS/RTK, surround fisheye, microphone/speaker or hard
+e-stop — those are Ultra-only), the 8-core CPU and 16 DOF, plus the SDK ports, callback rates,
+`MotionData` fields, command preconditions, control authority, soft e-stop and error-code names.
+Still undocumented: the wire format (frame header, length, checksum, byte order, heartbeat
+intervals), the `McData` timestamp epoch (only the nanosecond unit is stated), the base camera
+stream topic/interface/rate/transport (the published camera table is Ultra-only), the delivered
+unit's `DeviceType` and firmware, and the SDK archive/licence. `L2W1` remains an ONS2 loopback test
+envelope, not the vendor wire format. Unverified until hardware: vendor adapter over real
+UDP/WebSocket, Jetson/Jazzy build, camera transport, footprint/extrinsics/speed envelope,
+odometry/TF drift against MindSLAM, stair posture, software e-stop and control-loss handover.
 
 1. **SDK bring-up and a bridge of our own.** Wrap `SDKClient` in one node with ROS 1 and ROS 2
    front ends, selected through the same per-robot profile path as the Go2 and Dobot bridges. The
@@ -111,24 +145,24 @@ ROS adapter is therefore ours to write, and no item below may assume the robot a
    `MOTION_STATUS_WALK` before driving, `BalanceStandUp` and confirm
    `MOTION_STATUS_BALANCE_STAND` before `Turn`, `ControlHead` or `HighLowStance`. `Stair`,
    `Crawl`, `CrawlWalk`, `PosControl` and `Locked` are supported; `Climb`, `Slim`, `SkWalk` and
-   `Sand` return `UnsupportedDeviceOperation`, and `Gait` is documented for wheeled device types
-   only, so none of them may appear in a shipped profile. Every stop path sends an explicit zero
-   velocity — the doc requires it even when the application loop also stops.
-4. **Sensor data.** Confirm the base L2-W sensor fit before writing the bridge; the vendor camera
-   table currently documented is for the Ultra variant and lists
+   `Sand` return `UnsupportedDeviceOperation` on every L2 variant. `Gait` is the wheeled-mode
+   exception: supported on the wheeled base L2-W (`DeviceType::L2`) and the L2-W Ultra
+   (`L2_ULTRA`), rejected on the point-foot L2F — so profile checks gate it by `DeviceType`, not
+   by banning it wholesale. Every stop path sends an explicit zero velocity — the doc requires it
+   even when the application loop also stops.
+4. **Sensor data.** The base L2-W sensor fit is now doc-backed: a stereo camera, one IMU and a
+   front fill light, with no 3D LiDAR, no GPS/RTK, no surround fisheye, no microphone/speaker and
+   no hard e-stop (all Ultra-only). What remains unknown is how the base camera is exposed: the
+   published topic table is explicitly for the Ultra and lists
    `/front_stereo_camera/left/nv12`, `/front_stereo_camera/left/rgb`,
    `/front_stereo_camera/nv12`, `/front_stereo_camera/left/compressed`,
    `/front_stereo_camera/compressed`, `/surround_camera/{front,rear,left,right}/compressed` and
-   `/surround_camera/stitched/nv12`, but not the transport that exposes them. Do not assume the
-   base unit provides all of these; confirm during bring-up whether the streams it does provide
-   are pulled through the SDK or come from an on-robot graph. Use whichever forward camera the
-   delivered unit exposes for `terrain_recognizer`; the Ultra stereo pair and surround views are
-   not assumed. If the base L2-W exposes no suitable forward camera, `dino_v3` stays unconfigured
-   rather than inventing an input source. `SetImuConfig` (0–100 Hz), `SetLuxConfig`,
-   `SetMcConfig`, `SetSpeedReportConfig` (1–50 Hz) and `SetJointStateConfig` select the rest;
-   joint arrays must be matched by `names`, not by a fixed index. The spec lists 3D LiDAR and
-   GPS/RTK on the Ultra; their data interfaces are not documented, and neither is assumed on the
-   base L2-W.
+   `/surround_camera/stitched/nv12`, but not the base topic, format, rate or transport (SDK pull
+   vs. on-robot graph). Do not copy the Ultra rows onto the base profile. Use whichever forward
+   camera the delivered unit actually exposes for `terrain_recognizer`; until that is measured,
+   `dino_v3` stays `unconfigured` rather than inventing an input source. `SetImuConfig` (0–100 Hz),
+   `SetLuxConfig`, `SetMcConfig`, `SetSpeedReportConfig` (1–50 Hz) and `SetJointStateConfig`
+   select the rest; joint arrays must be matched by `names`, not by a fixed index.
 5. **Simulation and test validation.** No URDF, mesh or simulation package is documented, so the
    mesh simulator first needs an L2-W kinematic profile and sensor extrinsics from the delivered
    unit's calibration — until then no sim result counts. Acceptance gate, in order: existing
