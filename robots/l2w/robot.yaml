@@ -1,0 +1,132 @@
+schema_version: 1
+name: l2w
+display_name: 钢镚 L2-W (Genisom AI)
+
+# Base L2-W profile skeleton for the 钢镚 L2-W body-support track (ROADMAP §3.0).
+# Values marked PLACEHOLDER are not measured on a delivered unit. No sensor is
+# declared as present: the vendor camera table documents the Ultra variant only,
+# and the transport that exposes it is unstated. Confirm on the delivered robot.
+
+frames:
+  map: map
+  odom: odom
+  base: base_link
+  sensor: odin1_base_link
+
+topics:
+  odom: /odin1/odometry        # MindSLAM-owned odometry (untouched by the chassis bridge)
+  scan: /scan
+  scan_360: /scan_360
+  cmd_vel: /cmd_vel
+
+geometry:
+  footprint:
+    # PLACEHOLDER: no L2-W footprint measurement yet. Replace after calibration.
+    mode: radial
+    radius: 0.35
+    calibration: pending
+  sensor_mount:
+    # PLACEHOLDER: Odin1 mount offset pending L2-W calibration.
+    parent: odin1_base_link
+    child: base_link
+    x: 0.0
+    y: 0.0
+    z: 0.0
+    yaw: 0.0
+    calibration: pending
+  supports_strafe: true
+
+# Consumed by scripts/lib/robot_profile.py and ons2_bringup. Every scalar key
+# below must match BRIDGE_PARAMETERS in l2w_ros_control/launch/l2w_control.launch.py;
+# the launch test enforces that.
+bridge:
+  common:
+    cmd_vel_topic: /cmd_vel
+    max_linear_vel: 0.6        # PLACEHOLDER: L2-W speed envelope unconfirmed
+    max_angular_vel: 0.8       # PLACEHOLDER
+    cmd_vel_timeout: 0.5
+  native:
+    backend: mock              # no vendor adapter compiled yet; see src/vendor/README.md
+    host: ""                   # backend:=vendor uses host or $L2W_ROBOT_IP
+    udp_port: 8082             # documented default transport
+    ws_port: 8081              # documented WebSocket port (unused by the UDP skeleton)
+    device_type: L2            # expected enum; actual DeviceType confirmed on bring-up
+    odom_topic: /l2w/odometry  # vendor world frame, unanchored (not MindSLAM's /odin1/odometry)
+    odom_frame: odom
+    base_frame: base_link
+    publish_tf: true           # odom -> base_link, dead reckoning only
+    control_rate: 50.0
+    publish_rate: 1.0
+    state_timeout: 1.0
+    sdk_timeout: 2000
+    auto_stand: true
+    require_control: true
+    mc_rate_hz: 50
+  ros2:
+    package: l2w_ros_control
+    launch: l2w_control.launch.py
+
+# Body-track facts that are deliberately not guessed.
+l2w:
+  target_model: L2-W
+  device_type_expected: L2
+  device_type_confirmed: false     # confirm the enumerated DeviceType on the unit
+  firmware_compatibility: unverified
+  vendor_sdk:
+    present: false                 # SDK not shipped / licence terms undocumented
+    headers: false
+    licence: not_documented
+    transports:
+      - udp:8082
+      - websocket:8081
+
+# Sensor fit is unknown for the base L2-W. Nothing here is an input source.
+sensors:
+  status: unconfirmed
+  forward_camera: unknown          # a forward camera is the prerequisite for terrain_recognizer
+  stereo_camera: unknown           # documented on the Ultra page only
+  surround_camera: unknown         # documented on the Ultra page only
+  lidar_3d: unknown                # listed on the Ultra; data interface undocumented
+  gps_rtk: unknown                 # listed on the Ultra; data interface undocumented
+  imu: unknown
+  transport: unstated              # SDK pull vs on-robot graph is not documented
+  dino_v3: unconfigured            # stays unconfigured until a forward camera is confirmed
+
+navigation:
+  # PLACEHOLDER values: copied conservatively, not measured on L2-W.
+  inflation_radius: 0.35
+  obstacle_cost_safe_distance: 0.50
+  obstacle_cost_weight: 3.0
+  line_of_sight_safe_distance: 0.25
+  smoothing_iterations: 20
+  smoothing_max_deviation_m: 0.20
+  min_height: -0.3
+  max_height: 0.3
+  local_planner: neupan
+  navigation_mode: replan_periodic
+  periodic_replan_sec: 2.0
+
+mission:
+  enable_alignment: true
+  angular_tolerance: 0.3491
+  route_segment_enable: true
+  route_segment_length_m: 10.0
+  route_segment_overlap_m: 3.0
+
+global_planner:
+  backend: map_planner
+  backends:
+    map_planner:
+      plan_service: /map_planner/plan
+
+local_planner:
+  backend: neupan
+  # No neupan/config.yaml yet: planner tuning must come from L2-W calibration,
+  # not from a copy of another robot's values.
+  escape_policy:
+    backend: stuck_escape
+
+# Disabled until a forward camera is confirmed. With an empty backend the terrain
+# node is not launched, and dino_v3 stays unconfigured rather than inventing input.
+terrain_recognizer:
+  backend: ""
