@@ -10,8 +10,10 @@ This page tracks the two extension points added on top of the four pluggable slo
 Both slots are **opt-in**: a `robot.yaml` that never mentions them keeps `stuck_escape` as the
 escape policy and launches no terrain node. §1–§2 describe what is in the tree today, §3 lists
 next milestones in increasing scope, and §4 fixes the compatibility rules that must not regress.
-§3.0 is the exception to that scope ordering: 钢镚 L2-W body support is placed first as the
-highest-priority track (base model, not the Ultra variant, to keep unit cost down).
+§3.0 is the first exception to that scope ordering: 钢镚 L2-W body support is placed first as the
+highest-priority track (base model, not the Ultra variant, to keep unit cost down). §3.3 is
+promoted ahead of the other forward-looking milestones as the second exception: the MT-Real2Sim
+simulation platform is the shared scene-and-mission evidence substrate for §3.4–§3.7.
 
 ---
 
@@ -31,7 +33,8 @@ Terms used below:
 | Terrain slot, ROS 2 | **Design only** | — | §3.1.1 |
 | `dino_v3` backend | **Stub** — loads parameters, publishes nothing; no shipped profile selects it | abstains with `valid=false`; runtime = ONNX Runtime C++ | §3.1.4 — model artifact, ONNX parity, Jetson benchmark |
 | Escape slot | **In tree** — `NeuPAN/neupan/escape_policies/` registry, `stuck_escape`, `null`, compatibility shim; per-robot `escape_policy.yaml` wired through the profile; `control_trace` carries `escape_active` / `escape_count` / `escape_direction`; terrain suppression from `/stair_gait/status` is ROS 1 only | `test_escape_policy_slot.py`; fixture-driven `test_escape_route_gate.cpp` (first build pending) | legacy key retirement (§3.2.2), learned-policy acceptance (§3.2.1) |
-| SimReady import, 3DGS prior, world model, LingBot-Navi adapters | **Design only** | sim probes must return identical verdicts when the new slots are unconfigured | §3.3–§3.6 |
+| Real2Sim simulation platform — MT-Real2Sim-Tutorial (Isaac Sim 5.1) | **Design only** — external tutorial only; no sim bridge, Go2 sim profile or Real2Sim assets in tree (`MT-Real2Sim-Tutorial/` and `ros2_ws/src/sim_bridge_ros2/` are gitignored) | — | §3.3 — pin upstream, add opt-in Go2 sim profile/bridge, prove one ROS 2 mission replay |
+| SimReady import, 3DGS prior, world model, LingBot-Navi adapters | **Design only** | sim probes must return identical verdicts when the new slots are unconfigured | §3.4–§3.7 |
 
 **Validation status.** The escape parity gate is designed to fail on divergence: one fixture,
 `multifloor/sim/escape_contract.fixture.json`, is sliced into the JS probe and compiled into the
@@ -240,7 +243,61 @@ odometry/TF drift against MindSLAM, stair posture, software e-stop and control-l
    that `mission_manager` listens to, so it carries no fields; the operator console records the
    trace topics rather than parsing them.
 
-### 3.3 Simulation assets — import NVIDIA SimReady Central
+### 3.3 Simulation platform — integrate ManifoldTech MT-Real2Sim-Tutorial (Isaac Sim 5.1)
+
+ManifoldTech's [MT-Real2Sim-Tutorial](https://github.com/ManifoldTechLtd/MT-Real2Sim-Tutorial)
+(Isaac Navigation Sim; upstream `master` is the released stack, `v2` is active development; read
+2026-12-16) is an Isaac Sim 5.1 ↔ ROS 1 Noetic / ROS 2 unified navigation framework with a
+Real2Sim pipeline: Q9000 scan → MindCloudX export (`cloud.pcd`, `3dgs.ply`, `mesh.ply`) → offline
+USDZ scene and 2D PGM/YAML map → Isaac Sim. Its `sim_bridge` / `sim_bridge_ros2` packages speak
+the same `/odin1/*`, `/clock`, TF and `/cmd_vel` contract as the real Odin1 driver, and it
+supports kinematic_car, Spot, Go2 and RoboMaster; upstream `integrations/ons2/` ships demo maps,
+waypoints and smoke tooling and reports two ROS 2 Go2 missions completed in November 2026.
+**Status (2026-12-16): design only — not integrated; this tree only links the external tutorial
+in `README.md`, has no Go2 simulation profile (`robots/go2_sim` is absent) or
+`docs/simulation/04_simulation.md`, and `MT-Real2Sim-Tutorial/` and
+`ros2_ws/src/sim_bridge_ros2/` are gitignored.**
+
+1. **External pinned dependency, opt-in simulator profile.** Do not vendor the tutorial repo,
+   Isaac Sim image, USDZ scenes or the ROS bridge. Pin an upstream commit (never track `v2`
+   blindly) and keep the simulator on the GPU workstation that meets the upstream requirements
+   (Ubuntu 22.04/24.04, NVIDIA RTX 3070+ with ≥ 8 GB VRAM, driver ≥ 560, Docker +
+   nvidia-container-toolkit, Isaac Sim 5.1 image). Add an opt-in `robots/go2_sim` profile and
+   its launch/bridge wiring without changing any existing robot profile, default launch or probe;
+   the robot compute board never runs Isaac Sim or the Real2Sim conversion.
+2. **One ROS contract, no sim branches in navigation.** `sim_bridge_ros2` (and `sim_bridge` on
+   ROS 1) is the only seam. It publishes `/odin1/odometry` (`odom → imu`),
+   `/odin1/cloud_slam` (`map` frame), `/odin1/image/compressed`, `/odin1/imu`, `/clock` and,
+   when the scene enables depth, `/odin1/depth` + `/odin1/depth/camera_info`; it subscribes to
+   `/cmd_vel` as the sole control input and `/sim_reset`. The `odin` TF layout is
+   `map → odom → imu`, with `map → odom` published as identity **for simulation only** — it
+   must never be selected by a real-robot profile, where MindSLAM owns `map`. Navigation nodes
+   run with `use_sim_time:=true`; a stalled `/clock` or dropped bridge must drive `/cmd_vel` to
+   zero through the existing watchdog instead of holding a stale command.
+3. **Real2Sim assets stay offline and provenance-checked.** The pipeline Q9000 scan → MindCloudX
+   training/export → `export_usdz.py` (collision mesh simplification, distance cut, keep the
+   mesh hidden and `collision_approx=none`) → USDZ + PGM/YAML map + spawn/floor metadata is
+   offline. Large scenes, maps and the separately distributed RoboMaster scan stay outside git;
+   code is Apache-2.0 while scanned/reconstructed assets are CC BY-NC-SA 4.0, so any
+   redistribution needs license review and SHA-256 records. Demo map conventions (unknown cells
+   filled free, wall/door blocked, ≥ 1.1 m waypoint clearance) are per-scene calibration, not a
+   universal rule; never fetch assets at runtime.
+4. **Simulation evidence is supplementary, never a hardware verdict.** Isaac Sim is GPU
+   physics/rendering: its rate and sensors do not validate real-time control, noise, hardware
+   safety or Jetson performance, and no sim run counts as a robot test. The deterministic mesh
+   simulator (`multifloor/sim`, its probes, `test_recognizers.js` and the escape fixture) stays
+   the fast regression gate; Isaac runs add end-to-end mission replay and Real2Sim scene
+   fidelity. Stop/e-stop/control-loss gating remains ONS2's; gait actuation stays off by default.
+5. **Acceptance gate.** In order: every existing profile, launch and probe is unchanged when
+   the simulator is absent; bring up one Go2 + ROS 2 Jazzy run on `office_0923_sim` (upstream
+   verified configuration) and prove `/clock`, `/odin1/*`, TF and `/cmd_vel` with
+   `use_sim_time:=true`; replay the preset 3- and 5-waypoint missions and record topic/TF/clock
+   evidence; then one full Q9000 → USDZ/PGM/meta → ONS2 map round-trip on a non-demo scene
+   checking map alignment, no floor/wall clipping and repeatable routes; claim ROS 1 parity only
+   after a ROS 1 `sim_bridge` run. Failures are recorded against the gate, not smoothed over by
+   changing fixtures. Until then §3.3 stays design-only/unverified.
+
+### 3.4 Simulation assets — import NVIDIA SimReady Central
 
 1. **Offline conversion, not a runtime loader.** [sim/](multifloor/sim/README.md) accepts
    `.obj`/`.stl` through the file picker (unit and up-axis are user-selectable) and `build.py`
@@ -265,7 +322,7 @@ odometry/TF drift against MindSLAM, stair posture, software e-stop and control-l
    the build loudly — the same rule as `build.py`'s unknown `route_rotation` keys, because a
    silently skipped asset is indistinguishable from "the planner avoided it".
 
-### 3.4 Feedforward 3DGS prior for the local planner and the escape
+### 3.5 Feedforward 3DGS prior for the local planner and the escape
 
 1. **Precomputed, never rasterised on the robot.** "Feedforward" means the splat map is built
    offline and consumed at runtime as a point-and-label prior — no per-frame Gaussian rasterisation
@@ -297,7 +354,7 @@ odometry/TF drift against MindSLAM, stair posture, software e-stop and control-l
    around it, and a moved-obstacle replay where the prior alone must not fire an escape.
    `test_escape_policy_slot.py` must pass unchanged.
 
-### 3.5 World-model 3D navigation (Amap ABot-class)
+### 3.6 World-model 3D navigation (Amap ABot-class)
 
 Amap's ABot stacks a **navigable world model** on an interactive world: a data layer
 (`ABot-3DGS`, a digital-twin factory that turns scanned space into a programmable environment;
@@ -315,7 +372,7 @@ of the planner.
    via-point / waypoint preference handed to the existing `PlanPath` contract, so the same
    `validatePath()` gate, install gate and `escape_route_gate.h` acceptance rules screen it as if
    `mission_manager` had generated it. A hallucinated route must be *uninstallable*, not merely
-   unlikely — the same authority split as §3.4 rule 4 (shape, never trigger), and what lets the
+   unlikely — the same authority split as §3.5 rule 4 (shape, never trigger), and what lets the
    feature stay opt-in under the default-unchanged rule.
 2. **Enter through the existing slots, one per surface.** Terrain semantics go through a learned
    `terrain_recognizer` instance (new backend in the factory, publishing `TerrainObservation` /
@@ -324,10 +381,10 @@ of the planner.
    `create_policy(cfg)`); route affordance needs one new slot only —
    `global_planner.affordance.backend`, wired through the same `robot.yaml` → launch arg → runtime
    env chain as the other two.
-3. **`ABot-3DGS` and §3.4 are the same asset.** The world model's data layer consumes 3D Gaussian
-   scenes; §3.4 already converts splats to PCD (`scripts/map_processing/ply_to_pcd.py`) and feeds
+3. **`ABot-3DGS` and §3.5 are the same asset.** The world model's data layer consumes 3D Gaussian
+   scenes; §3.5 already converts splats to PCD (`scripts/map_processing/ply_to_pcd.py`) and feeds
    them to the local layer, and [sim/](multifloor/sim/README.md) is a miniature digital-twin
-   factory: `make_example_*.py` authored terrain, the SimReady prop import of §3.3, and
+   factory: `make_example_*.py` authored terrain, the SimReady prop import of §3.4, and
    probe-verifiable planning decisions. Build the training/evaluation corpus on that pipeline rather
    than a parallel one, so a scene is usable as sim regression fixture and as model data without
    re-export.
@@ -353,7 +410,7 @@ of the planner.
    residuals early (the `/neupan/mission_escape_trace` shape is the precedent), but keep
    self-correction out of scope until there is a stored corpus to correct against.
 
-### 3.6 Fuse LingBot-Navi for global planning and local dynamic planning
+### 3.7 Fuse LingBot-Navi for global planning and local dynamic planning
 
 [LingBot-Navi](https://github.com/Robbyant/lingbot-navi) combines reusable 3D spatial memory,
 object grounding and image localization with a vision-language backbone and a trajectory decoder
@@ -378,7 +435,7 @@ inputs and ONS2's deterministic gates.
    `/cmd_vel`; fallback to NeuPAN requires an explicit handover so the single-publisher invariant
    is never broken.
 3. **Spatial memory is a prior, not a pose authority.** Build LingBot-Map memory from the same
-   scene corpus and assets used by §3.3 and §3.4, retaining the source splats where the model needs
+   scene corpus and assets used by §3.4 and §3.5, retaining the source splats where the model needs
    them and deriving ONS2 geometry from that same source. MindSLAM remains the localization and
    floor owner. LingBot-Navi's image-localization estimate may condition a route request only when
    it agrees with the current MindSLAM/TF pose within a configured bound; disagreement, a map
