@@ -35,6 +35,7 @@ Terms used below:
 | Escape slot | **In tree** — `NeuPAN/neupan/escape_policies/` registry, `stuck_escape`, `null`, compatibility shim; per-robot `escape_policy.yaml` wired through the profile; `control_trace` carries `escape_active` / `escape_count` / `escape_direction`; terrain suppression from `/stair_gait/status` is ROS 1 only | `test_escape_policy_slot.py`; fixture-driven `test_escape_route_gate.cpp` (first build pending) | legacy key retirement (§3.2.2), learned-policy acceptance (§3.2.1) |
 | Real2Sim simulation platform — MT-Real2Sim-Tutorial (Isaac Sim 5.1) | **Design only** — external tutorial only; no sim bridge, Go2 sim profile or Real2Sim assets in tree (`MT-Real2Sim-Tutorial/` and `ros2_ws/src/sim_bridge_ros2/` are gitignored) | — | §3.3 — pin upstream, add opt-in Go2 sim profile/bridge, prove one ROS 2 mission replay |
 | SimReady import, 3DGS prior, world model, LingBot-Navi adapters | **Design only** | sim probes must return identical verdicts when the new slots are unconfigured | §3.4–§3.7 |
+| Cloud map library — georeferenced outdoor/indoor maps, radius fetch, reverse updates | **Design only** — no cloud catalog, georeference schema, radius query, cache or change-upload pipeline in tree; `odin_rtk_fusion` is an uninitialized optional submodule and existing floor maps have per-floor local origins only | — | §3.8 — package/georef schema first, then explicit/radius load, then reviewed reverse updates |
 
 **Validation status.** The escape parity gate is designed to fail on divergence: one fixture,
 `multifloor/sim/escape_contract.fixture.json`, is sliced into the JS probe and compiled into the
@@ -453,6 +454,133 @@ inputs and ONS2's deterministic gates.
    interventions and end-to-end latency. Finish with low-speed ROS 1 and ROS 2 replays covering
    sensor dropout, delayed inference, stale memory and a moving obstacle; all existing probes and
    contract tests must remain unchanged when the backends are not selected.
+
+### 3.8 Cloud map library — georeferenced outdoor/indoor maps, radius fetch and reverse updates
+
+A cloud map library should index outdoor and indoor maps in one catalog, anchored to geographic
+coordinates (WGS84 ↔ local ENU ↔ map frame), so a robot can load the outdoor and indoor maps for
+a user-supplied scene address/POI, or — when map information is missing or localization degrades —
+infer where it is from remaining evidence and dynamically fetch the outdoor and indoor maps within
+a configurable radius (example 500 m, a game-like dynamic view of valid maps). Real-time scans can
+also be compared against the stored historical map and proposed back as incremental cloud updates,
+behind confidence, review, conflict and rollback rules. Source: user proposal **2026-12-19**.
+**Status (2026-12-19): design only — not started; no cloud service, catalog, georeference schema,
+radius query, cache or reverse-update pipeline exists in this tree.**
+
+**Existing pieces to reuse vs. missing pieces (checked 2026-12-19).** Reusable today: the local
+map loader path (`--map=<name>` in `scripts/ons2_*.sh`; `<name>.yaml`/`.pgm` under
+`ros_ws|ros2_ws/src/map_planner/maps/` and `<name>.bin` under `customer_file/`);
+`ons2_prepare_odin_reloc_config` in `scripts/lib/ons2_lib.sh` (writes `custom_map_mode: 2` and
+`relocalization_map_abs_path`); `ros_ws/scripts/odin_load_map.py` (ROS 1 driver
+`device_mode`/`load_map`/`reset_initial_pose` services); local map listing/start in
+`web_console`; ROS 1 `floor_manager` with `robots/go2/floors.yaml` (`SwitchFloor` /
+`arrived_at_floor`, pause mission, zero velocity, swap map + `.bin`, restart the Odin driver,
+wait for stable TF, clear `sliding_map`); and map production by `pcd_to_pgm.py`,
+`pointcloud_saver`, `pcd2pgm`, MindCloud Studio and the §3.3 Real2Sim Q9000 → USDZ/PGM pipeline.
+Limits of those pieces: floor/map entries are local files with per-floor map origins and no
+geographic anchor; `floor_manager` is ROS 1 only and MindSLAM cannot hot-switch maps, so a switch
+is a stop → rewrite → restart → relocalize cycle; none of the map tools emits WGS84 anchors,
+versions or uploads. RTK is advertised in the README (Odin RTK Fusion) and `.gitmodules` pins
+the optional `odin_rtk_fusion` submodule (Odin-RTK), but in this checkout that submodule is
+uninitialized/empty and `scripts/odinRTK/README.md` is a placeholder — there is no RTK
+ingestion/quality/fusion code or ROS slot in-tree, and the base L2-W has no GPS/RTK. Missing
+entirely: cloud catalog/API/auth, geospatial/venue/floor index, WGS84↔ENU transforms, radius
+query and prefetch, cache/eviction policy, scan-vs-map change detection, review/version
+publication/rollback and privacy controls.
+
+1. **Unified catalog and immutable map packages.** Index outdoor maps and indoor maps
+   (building/floor/venue) under stable map IDs with aliases, scene address/POI metadata, coverage
+   polygon/floor bounds, and an explicit geodetic anchor: WGS84 origin (lat/lon and ellipsoidal vs.
+   geoid height convention), ENU yaw, WGS84 ↔ ECEF ↔ ENU ↔ map-frame transforms, and surveyed
+   control points/residuals. Every indoor map also carries a building anchor plus its per-floor
+   local transform; existing independent floor origins must be mapped explicitly rather than
+   assumed shared. Each package lists its artifacts (`<map>.yaml/.pgm`, MindSLAM `.bin`, optional
+   PCD/3DGS/USDZ assets from §3.3–§3.5), sizes, checksums, resolution, frame names, compatible
+   driver/ONS2 schema, version/parent, provenance (scanner/robot, license, site owner),
+   `observed_at`/freshness, confidence and lifecycle state (draft/published/deprecated/recalled).
+   The catalog is an external service with read and controlled write APIs, authenticated per
+   site/robot; it is never on the robot control path, and manifests/packages are verified
+   (checksum and signature) before stowage or activation. Gate: schema validation rejects missing
+   anchors, frame mismatches and bad checksums; anchor round-trip against surveyed points stays
+   within the site-configured tolerance; the catalog works offline for packaged tests; existing
+   local `--map` loading is unchanged when the feature is off.
+
+2. **Explicit load and radius-based dynamic view.** Explicit path: a user supplies an address, POI,
+   scene or map ID; the service resolves the containing outdoor map plus the building/floor indoor
+   maps, downloads manifests/artifacts into a bounded local cache, verifies them, and activates
+   only while parked/stationary through the existing stop → swap → relocalize handshake
+   (`floor_manager` is the ROS 1 reference). Ambiguous addresses must present candidates or ask
+   the operator, never silently guess. Implicit path when map information is lost or localization
+   is degraded: infer candidate scene/position/floor from the last known georeferenced pose, RTK
+   solution quality, Wi-Fi/BLE/UWB fingerprints, camera place recognition and IMU/motion history,
+   with confidence bounds; query and fetch the union of outdoor maps and indoor maps intersecting
+   a configurable radius around that estimate (500 m is a starting example, adjustable by site
+   and robot; the radius is the map view that is valid for the current situation). Rank by
+   likelihood/distance, containing venue/floors and planned route/next floor; prefetch in the
+   background along the route; enforce expiry/staleness, bandwidth/battery/network budgets and a
+   vehicle-side storage quota with LRU plus pinned active/mission maps. Network or cloud loss
+   falls back to cached maps with a visible stale marker; low-confidence inference or multiple
+   incompatible candidates must abstain and ask rather than pull a guessed map. Gate: explicit
+   address/ID loads the expected outdoor + indoor set; a simulated lost-map scenario resolves the
+   correct radius set within quotas; interrupted downloads or cache eviction never corrupt or
+   remove the active map; no map activation occurs while moving; ambiguous cases abstain.
+
+3. **Outdoor RTK relocalization, indoor geographic anchors and transitions.** Outdoor maps are
+   navigated in a georeferenced frame: fuse Odin SLAM odometry with RTK/GNSS GGA (for example the
+   Odin RTK Fusion path pinned in `.gitmodules`, or an equivalent external RTK input) and gate on
+   solution quality — fixed, float/single, and RTK-lost states must be distinct. Carry solution
+   covariance into pose uncertainty: fixed supports normal outdoor navigation; float/single is a
+   degraded mode with widened uncertainty and reduced speed/operating envelope; RTK loss falls
+   back to MindSLAM local relocalization/dead reckoning with growing uncertainty, never claiming a
+   fixed global fix. Stop or abstain when uncertainty exceeds the configured bound or the scan
+   disagrees with the map. Indoor localization stays MindSLAM `.bin` relocalization in the
+   building/floor map frame, with the map's geographic anchor used for catalog lookup and
+   outdoor↔indoor alignment, not as a claim that GNSS works indoors. Entrances/doors/ramps are
+   transition points with shared control points: pause/zero velocity, verify both localization
+   hypotheses agree within bound, then switch map and restart relocalization (MindSLAM cannot
+   hot-switch); disagreement keeps the robot on the current map or stopped. Exactly one pose/frame
+   authority may publish at a time. Gate: RTK fixed/float/lost and delayed-fix replays show the
+   required degradation and warnings; outdoor anchor and indoor anchor round-trip checks pass;
+   transition switch works only when stable and aligned; platforms without RTK (including base
+   L2-W) keep the feature disabled or explicitly report unsupported, not degraded silently.
+
+4. **Reverse update: change detection, review and rollback.** During navigation, compare live
+   scans/point clouds (`/odin1/cloud_slam`, scans, keyframes or equivalent) projected with a
+   validated pose against the historical map and §3.5 prior/scene assets. Detect additions,
+   changes and removals, but reject transient geometry by requiring temporal persistence across
+   frames/visits and filtering moving people/vehicles, shadows, dust and pose drift; a single
+   scan can never rewrite the map. Produce a delta scoped to the exact base map version with
+   evidence hashes/frames, pose/RTK/relocalization confidence, site/map ID and provenance. Upload
+   only under an explicit site/operator policy (for example charging/Wi-Fi/consent), encrypted
+   and authenticated; uploading raw camera imagery is off by default. The cloud checks the base
+   version, rejects or merges concurrent edits on disjoint regions, quarantines conflicts and
+   suspicious/structural/floor/large changes for human review, and publishes a new immutable
+   version atomically only after the review policy passes (low-risk high-confidence classes may
+   auto-publish only when explicitly configured). Keep an audit log and one-step rollback;
+   robots consume published versions only and never self-approve their own upload. Privacy and
+   access control cover site/robot authorization, retention/deletion, PII minimisation, encrypted
+   storage and signed manifests. Gate: offline replay with planted added/changed/removed objects
+   and moving objects accepts persistent changes and rejects movers/low-confidence deltas; stale
+   base/conflict upload is rejected or quarantined; rollback restores the prior version; disabled
+   mode uploads nothing and leaves navigation/probes unchanged.
+
+5. **Phased delivery, safety boundaries and scheduling priority.** Deliver in phases with gates:
+   **Phase A** catalog/package schema, georeference transforms and offline validation plus local
+   cache skeleton (no network required) — gate as in rule 1; **Phase B** explicit address/scene
+   load, checksum verification and stationary atomic activation — gate as in rule 2 explicit path;
+   **Phase C** radius-based inference/prefetch/expiry and lost-map abstention — gate as in rule 2
+   implicit path; **Phase D** outdoor RTK fixed/float/lost handling, indoor anchors and
+   outdoor↔indoor transitions, reusing §3.3/§3.4 map artifacts — gate as in rule 3; **Phase E**
+   scan-vs-map diff, review/conflict/rollback and privacy controls — gate as in rule 4. Across all
+   phases: a stale or unverified map is flagged, never silently treated as truth; cloud/network
+   failure degrades to cached/offline behaviour; checksum/auth/schema failure rejects the package;
+   ambiguity stops/asks; map switches require a stationary robot and stable relocalization; no
+   cloud call blocks control; the existing `--map`, `floor_manager` and probe paths stay
+   unchanged by default. This track is normal priority at §3.8 (no new §3 priority exception):
+   it depends on §3.3 Real2Sim/asset tooling for scene packages and complements §3.4–§3.7 map/prior
+   consumers, and reuses the local map loader and `floor_manager` handshake rather than replacing
+   them. For future automatic scheduling, keep it behind §3.0 L2-W and the §3.3 exception and
+   after the existing §3.1–§3.7 work; Phase A is the first self-contained increment once approved.
 
 ---
 
